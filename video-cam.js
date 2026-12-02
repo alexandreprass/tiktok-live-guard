@@ -254,7 +254,32 @@
     };
     draw();
     startTicker(draw);
+    outCanvas = canvas;
     return canvas.captureStream(30).getVideoTracks()[0] || null;
+  }
+
+  // Vídeo HEVC/H.265 (padrão do iPhone) às vezes toca no Chrome mas a imagem
+  // sai 100% preta quando é copiada → a LIVE ficaria preta. Detecta isso.
+  let outCanvas = null;
+  function canvasIsAllBlack() {
+    if (!outCanvas) return false;
+    const c = document.createElement("canvas");
+    c.width = 54;
+    c.height = 96;
+    const x = c.getContext("2d");
+    x.drawImage(outCanvas, 0, 0, 54, 96);
+    const d = x.getImageData(0, 0, 54, 96).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i] || d[i + 1] || d[i + 2]) return false;
+    return true;
+  }
+  async function checkNotBlack(video) {
+    const t0 = video.currentTime;
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      if (!canvasIsAllBlack()) return true;
+    }
+    // só acusa se o vídeo estava andando (tocando) e mesmo assim tudo preto
+    return video.currentTime === t0;
   }
 
   // ---------- áudio ----------
@@ -309,10 +334,30 @@
     audio.videoNode = audio.ctx.createMediaElementSource(video);
     audio.videoNode.connect(audio.videoGain);
     applyGains();
-    if (audio.ctx.state === "suspended") await audio.ctx.resume().catch(() => {});
+    await tryResumeAudio();
     await applySecondary();
     return audio.dest.stream.getAudioTracks()[0] || null;
   }
+
+  // Sem nenhum clique na página, o Chrome deixa resume() pendente para sempre.
+  // Então espera no máximo 400 ms; o som é liberado no primeiro clique na aba.
+  function tryResumeAudio() {
+    if (!audio.ctx || audio.ctx.state !== "suspended") return Promise.resolve();
+    return Promise.race([audio.ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+  }
+  const unlockAudio = () => {
+    if (audio.ctx && audio.ctx.state === "suspended") audio.ctx.resume().catch(() => {});
+    if (state.video && state.muted) {
+      state.video.muted = false;
+      state.muted = false;
+      state.video.play().catch(() => {
+        state.video.muted = true;
+        state.muted = true;
+      });
+    }
+  };
+  window.addEventListener("pointerdown", unlockAudio, true);
+  window.addEventListener("keydown", unlockAudio, true);
 
   function teardownAudio() {
     stopSecondary();
@@ -383,6 +428,15 @@
           );
       });
 
+      // HEVC/H.265 (padrão do iPhone) sem suporte: o Chrome toca só o áudio e
+      // a imagem fica 0x0 → LIVE com som e tela preta. Bloqueia com aviso claro.
+      if (!video.videoWidth || !video.videoHeight) {
+        throw new Error(
+          "O Chrome não consegue mostrar a imagem deste vídeo (provavelmente HEVC/H.265, padrão do iPhone) — só o som. " +
+            "Converta para MP4 H.264 e escolha o arquivo convertido."
+        );
+      }
+
       let audioTrack = null;
       try {
         audioTrack = await setupAudio(video);
@@ -401,6 +455,13 @@
 
       const videoTrack = await captureVideoTrack(video);
       if (!videoTrack) throw new Error("Não foi possível capturar o vídeo (o Chrome não entregou a imagem).");
+      if (!(await checkNotBlack(video))) {
+        stopTicker();
+        throw new Error(
+          "A imagem deste vídeo sai preta no Chrome (geralmente vídeo HEVC/H.265, padrão do iPhone). " +
+            "Converta para MP4 H.264 e escolha o arquivo convertido."
+        );
+      }
 
       Object.assign(state, { video, videoTrack, audioTrack, url, name, fileId, muted });
       video.addEventListener("pause", () => {
@@ -453,7 +514,7 @@
         audio.settings = { ...audio.settings, ...(msg.audio || {}) };
         applyGains();
         await applySecondary();
-        if (audio.ctx && audio.ctx.state === "suspended") await audio.ctx.resume().catch(() => {});
+        await tryResumeAudio();
         status({ reply: msg.reqId });
       } else if (msg.type === "LIST_AUDIO") {
         const devices = await listAudioInputs();

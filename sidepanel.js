@@ -285,13 +285,88 @@ async function showSavedVideo() {
   return saved;
 }
 
+// Testa se o Chrome consegue copiar a imagem do vídeo (HEVC do iPhone sai preto)
+function probeVideo(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    v.muted = true;
+    v.playsInline = true;
+    v.src = url;
+    let done = false;
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+      URL.revokeObjectURL(url);
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({ ok: true, unknown: true }), 12000);
+    v.onerror = () => {
+      clearTimeout(timer);
+      finish({ ok: false, reason: "unsupported" });
+    };
+    v.onloadeddata = async () => {
+      if (!v.videoWidth || !v.videoHeight) {
+        // HEVC sem suporte: o Chrome toca só o áudio, sem imagem
+        clearTimeout(timer);
+        return finish({ ok: false, reason: "no-image" });
+      }
+      try {
+        await v.play();
+      } catch {
+        /* sem play: testa o quadro parado mesmo */
+      }
+      const t0 = v.currentTime;
+      const c = document.createElement("canvas");
+      c.width = 54;
+      c.height = 96;
+      const x = c.getContext("2d");
+      for (let i = 0; i < 6; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        x.drawImage(v, 0, 0, 54, 96);
+        const d = x.getImageData(0, 0, 54, 96).data;
+        for (let k = 0; k < d.length; k += 4) {
+          if (d[k] || d[k + 1] || d[k + 2]) {
+            clearTimeout(timer);
+            return finish({ ok: true, size: [v.videoWidth, v.videoHeight] });
+          }
+        }
+      }
+      clearTimeout(timer);
+      finish(v.currentTime !== t0 ? { ok: false, reason: "black" } : { ok: true, unknown: true });
+    };
+  });
+}
+
 videoFileInput.addEventListener("change", async () => {
   const file = videoFileInput.files && videoFileInput.files[0];
   if (!file) return;
   try {
     await idbPut("current", { file, id: `${file.name}|${file.size}|${file.lastModified}` });
     await showSavedVideo();
-    setVideoStatus("Vídeo salvo. Aperte COMEÇAR quando quiser.");
+    setVideoStatus("Vídeo salvo. Testando se a imagem funciona na LIVE…");
+    const p = await probeVideo(file);
+    await panelLog("video:probe", { name: file.name, mb: Math.round(file.size / 1048576), ...p });
+    if (!p.ok) {
+      setVideoStatus(
+        p.reason === "unsupported"
+          ? "⚠ O Chrome não abre este vídeo. Converta para MP4 H.264."
+          : p.reason === "no-image"
+            ? "⚠ O Chrome só consegue o SOM deste vídeo, sem imagem (vídeo HEVC/H.265, padrão do iPhone) — a LIVE ficaria preta. Converta para MP4 H.264."
+            : "⚠ A imagem deste vídeo sai PRETA no Chrome (geralmente HEVC/H.265, padrão do iPhone). Converta para MP4 H.264 antes de usar.",
+        true
+      );
+    } else {
+      const vertical = p.size && p.size[1] > p.size[0];
+      setVideoStatus(
+        "✅ Vídeo salvo e testado." +
+          (p.size && !vertical ? " Obs.: é horizontal — vai aparecer com faixas pretas (a LIVE é vertical)." : "") +
+          " Aperte COMEÇAR quando quiser."
+      );
+    }
   } catch (e) {
     setVideoStatus("Não consegui salvar o vídeo: " + (e && e.message ? e.message : e), true);
   }

@@ -59,7 +59,9 @@ Inicia a LIVE sozinha com um vídeo do PC tocando em loop como câmera.
 
 Observações:
 - Use **vídeo vertical (1080x1920)**: o TikTok transmite em pé e corta vídeo horizontal.
-- MP4 (H.264), MOV (H.264) ou WebM. MOV em HEVC/ProRes (iPhone/Mac) precisa ser convertido para MP4.
+- MP4 (H.264), MOV (H.264) ou WebM. **Vídeo HEVC/H.265 (padrão do iPhone) não funciona**: o Chrome toca só o
+  som e a LIVE fica preta. A extensão avisa ao escolher o vídeo e bloqueia o COMEÇAR. Converta com:
+  `ffmpeg -i entrada.mov -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart saida.mp4`
 - O áudio do vídeo vai para a live e não toca no seu alto-falante. Se o Chrome bloquear o som,
   clique uma vez na página do TikTok e aperte COMEÇAR de novo.
 - **Modo Prática** usa a opção “Prática” do TikTok (ensaio que não fica público).
