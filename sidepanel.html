@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TikTok Live Guard</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo">⚠</div>
+      <div>
+        <h1>TikTok Live Guard</h1>
+        <p class="sub">Painel lateral · violação + timer</p>
+      </div>
+    </header>
+
+    <!-- PROTEÇÃO VIOLAÇÃO -->
+    <section class="card">
+      <div class="row">
+        <span class="label">Proteção (violação)</span>
+        <button id="toggle" class="toggle off" type="button" aria-pressed="false">
+          <span class="knob"></span>
+          <span class="toggle-text">DESLIGADO</span>
+        </button>
+      </div>
+      <p id="status" class="status">Aguardando…</p>
+    </section>
+
+    <!-- HUD FLUTUANTE NA TELA -->
+    <section class="card">
+      <div class="row">
+        <span class="label">Bolhas na tela</span>
+        <button id="hudToggle" class="toggle on" type="button" aria-pressed="true">
+          <span class="knob"></span>
+          <span class="toggle-text">LIGADO</span>
+        </button>
+      </div>
+      <p class="status" id="hudHelp">
+        Cantinho <b>superior direito</b> do dashboard (abaixo do menu).
+        Depois de atualizar a extensão, dê <b>F5</b> na aba do TikTok.
+      </p>
+      <button id="hudForce" class="btn btn-primary" type="button" style="margin-top:10px">
+        Forçar bolhas + LIGAR
+      </button>
+    </section>
+
+    <!-- TIMER -->
+    <section class="card timer-card">
+      <div class="row">
+        <span class="label">Timer de LIVE</span>
+        <span id="timerState" class="badge">parado</span>
+      </div>
+
+      <div id="countdown" class="countdown" aria-live="polite">00:00:00</div>
+      <p id="timerMeta" class="timer-meta">Escolha o limite e aperte Start</p>
+
+      <div class="hours" id="hours" role="group" aria-label="Horas de live">
+        <button type="button" class="hour-btn" data-h="1">1h</button>
+        <button type="button" class="hour-btn" data-h="2">2h</button>
+        <button type="button" class="hour-btn" data-h="3">3h</button>
+        <button type="button" class="hour-btn" data-h="4">4h</button>
+        <button type="button" class="hour-btn" data-h="5">5h</button>
+        <button type="button" class="hour-btn" data-h="6">6h</button>
+        <button type="button" class="hour-btn" data-h="7">7h</button>
+        <button type="button" class="hour-btn selected" data-h="8">8h</button>
+      </div>
+
+      <div class="timer-actions">
+        <button id="timerStart" class="btn btn-primary" type="button">▶ Start</button>
+        <button id="timerStop" class="btn btn-danger" type="button" disabled>■ Stop</button>
+      </div>
+      <p class="hint">
+        Ao bater no limite, encerra a LIVE (se ainda estiver no ar).
+        Violação encerra antes, se a proteção estiver ligada.
+      </p>
+    </section>
+
+    <!-- DELAYS -->
+    <section class="card">
+      <label class="field">
+        <span>Delay entre cliques (ms)</span>
+        <input id="delay" type="number" min="500" max="15000" step="100" value="2000" />
+      </label>
+      <label class="field">
+        <span>Delay ao detectar (ms)</span>
+        <input id="detectDelay" type="number" min="0" max="15000" step="100" value="1500" />
+      </label>
+      <p class="hint">PC lento: use 2500–4000 ms nos cliques.</p>
+      <button id="save" class="btn" type="button">Salvar delays</button>
+    </section>
+
+    <footer>
+      <p>Deixe o dashboard da LIVE aberto nesta janela do Chrome.</p>
+      <p class="muted">Clique no ícone da extensão para abrir/fechar este painel.</p>
+    </footer>
+
+    <!-- LOG COPIÁVEL (final do painel) -->
+    <section class="card log-card">
+      <div class="row">
+        <span class="label">Log do HUD</span>
+        <span id="logCount" class="badge">0</span>
+      </div>
+      <p class="hint" style="margin:8px 0">
+        Cada ação das bolhas aparece aqui. Abra o dashboard, dê F5, e use
+        <b>Ping / Forçar</b>. Depois <b>Copiar log</b> e cole no chat.
+      </p>
+      <div class="timer-actions" style="margin-bottom:8px">
+        <button id="logPing" class="btn" type="button">Ping página</button>
+        <button id="logForce" class="btn btn-primary" type="button">Forçar HUD</button>
+      </div>
+      <div class="timer-actions" style="margin-bottom:8px">
+        <button id="logCopy" class="btn" type="button">Copiar log</button>
+        <button id="logClear" class="btn btn-danger" type="button">Limpar</button>
+      </div>
+      <textarea id="logBox" class="log-box" readonly spellcheck="false" placeholder="Aguardando logs do content script…&#10;Se ficar vazio após F5 no dashboard, o script não está rodando na página."></textarea>
+    </section>
+  </div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>
