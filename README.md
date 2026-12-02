@@ -45,3 +45,20 @@ Não precisa deixar um popup flutuante: o side panel fica fixo enquanto você us
 | `content.js` | Detecção + cliques na página |
 | `background.js` | Abre side panel no clique do ícone |
 | `manifest.json` | MV3 + permissão `sidePanel` |
+| `video-cam.js` | Câmera virtual com o vídeo em loop (roda no contexto da página) |
+
+## Live com Vídeo (câmera virtual)
+
+Faz um vídeo do PC aparecer como uma câmera para a página do TikTok Shop, tocando em loop.
+
+1. Abra a página do TikTok Shop de onde você inicia a LIVE (recarregue com F5 depois de atualizar a extensão)
+2. No painel da extensão, clique em **🎬 Abrir seletor de vídeo na aba**
+3. Na aba do TikTok aparece um painel no canto inferior direito → **Escolher vídeo do PC**
+4. Inicie a LIVE normalmente e selecione a câmera **“Live Guard – Vídeo em loop”**
+   (se a câmera já estava ligada, desligue e ligue de novo)
+
+Observações:
+- Use MP4 (H.264) ou WebM. O áudio do vídeo vai para a live e não toca no seu alto-falante.
+- Recarregar a página remove o vídeo; é preciso escolher de novo.
+- Só funciona se a página do TikTok Shop permitir iniciar a LIVE pelo navegador com webcam.
+  Não funciona com o LIVE Studio (app de desktop).

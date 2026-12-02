@@ -201,35 +201,25 @@ timerStopBtn.addEventListener("click", async () => {
 });
 
 const startVideoLiveBtn = document.getElementById("startVideoLive");
-const videoFileInput = document.getElementById("videoFile");
-const videoTitleInput = document.getElementById("videoTitle");
 const videoStatusEl = document.getElementById("videoStatus");
 
 if (startVideoLiveBtn) {
   startVideoLiveBtn.addEventListener("click", async () => {
-    const file = videoFileInput?.files?.[0];
-    const title = (videoTitleInput?.value || "").trim() || "Live";
-    if (!file) {
-      if (videoStatusEl) videoStatusEl.textContent = "Selecione um arquivo de vídeo primeiro.";
-      setStatus("Selecione um vídeo.");
-      return;
-    }
-    if (videoStatusEl) videoStatusEl.textContent = "Enviando comando para a página do TikTok…";
-    setStatus("Preparando live com vídeo…");
-
-    const results = await sendToTikTokTabs({
-      type: "TLG_START_VIDEO_LIVE",
-      title,
-      fileName: file.name,
-      fileSize: file.size,
-    });
+    if (videoStatusEl) videoStatusEl.textContent = "Abrindo seletor na aba do TikTok…";
+    const results = await sendToTikTokTabs({ type: "TLG_START_VIDEO_LIVE" });
+    const ok = results.filter((r) => r.res && r.res.ok);
 
     if (!results.length) {
       if (videoStatusEl) videoStatusEl.textContent = "Nenhuma aba do TikTok Shop aberta. Abra o dashboard e tente de novo.";
       setStatus("Abra o dashboard do TikTok Shop.");
+    } else if (!ok.length) {
+      if (videoStatusEl) videoStatusEl.textContent = "A aba não respondeu. Recarregue a página do TikTok Shop (F5) e tente de novo.";
+      setStatus("Recarregue a aba do TikTok Shop.");
     } else {
-      if (videoStatusEl) videoStatusEl.textContent = "Comando enviado. Na aba do TikTok, selecione o mesmo vídeo se pedir, e aguarde a live subir.";
-      setStatus("Comando de live com vídeo enviado.");
+      if (videoStatusEl)
+        videoStatusEl.textContent =
+          "Painel aberto na aba do TikTok (canto inferior direito). Escolha o vídeo lá e inicie a LIVE com a câmera “Live Guard – Vídeo em loop”.";
+      setStatus("Seletor de vídeo aberto na aba.");
     }
   });
 }
