@@ -12,7 +12,7 @@
       <div class="logo">⚠</div>
       <div>
         <h1>TikTok Live Guard</h1>
-        <p class="sub">Painel lateral · violação + timer</p>
+        <p class="sub">Painel lateral · violação + timer + vídeo</p>
       </div>
     </header>
 
@@ -75,6 +75,29 @@
         Ao bater no limite, encerra a LIVE (se ainda estiver no ar).
         Violação encerra antes, se a proteção estiver ligada.
       </p>
+    </section>
+
+    <!-- LIVE COM VÍDEO PRÉ-GRAVADO -->
+    <section class="card">
+      <div class="row">
+        <span class="label">Live com Vídeo</span>
+        <span class="badge">sem stream key</span>
+      </div>
+      <p class="hint">
+        Carregue um vídeo seu. A extensão usa a sessão logada do TikTok e inicia a live com esse vídeo como câmera (loop).
+      </p>
+      <label class="field">
+        <span>Título da LIVE</span>
+        <input id="videoTitle" type="text" placeholder="Ex: Promoção do dia" maxlength="80" />
+      </label>
+      <label class="field">
+        <span>Arquivo de vídeo</span>
+        <input id="videoFile" type="file" accept="video/mp4,video/webm,video/*" />
+      </label>
+      <div class="timer-actions" style="margin-top:8px">
+        <button id="startVideoLive" class="btn btn-primary" type="button">▶ Iniciar Live com Vídeo</button>
+      </div>
+      <p id="videoStatus" class="status" style="margin-top:8px">Selecione o vídeo e clique em Iniciar (deixe o dashboard do TikTok Shop aberto).</p>
     </section>
 
     <!-- DELAYS -->
