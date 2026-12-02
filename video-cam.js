@@ -73,6 +73,53 @@
     return [...extra, ...list];
   };
 
+  // ---------- captura da imagem ----------
+  // 1) tenta video.captureStream() — a faixa de vídeo às vezes chega alguns ms depois
+  // 2) se não vier, desenha o vídeo num <canvas> e captura o canvas
+  async function captureVideoTrack(video) {
+    if (typeof video.captureStream === "function") {
+      try {
+        const stream = video.captureStream();
+        let track = stream.getVideoTracks()[0];
+        if (!track) {
+          track = await new Promise((resolve) => {
+            const t = setTimeout(() => resolve(null), 3000);
+            stream.addEventListener("addtrack", (e) => {
+              if (e.track && e.track.kind === "video") {
+                clearTimeout(t);
+                resolve(e.track);
+              }
+            });
+          });
+        }
+        if (track) return track;
+      } catch (_) {}
+    }
+    return canvasTrack(video);
+  }
+
+  let canvasTimer = null;
+  function canvasTrack(video) {
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const ctx = canvas.getContext("2d");
+    if (!ctx || typeof canvas.captureStream !== "function") return null;
+    const draw = () => {
+      if (video.readyState >= 2) {
+        if (canvas.width !== video.videoWidth && video.videoWidth) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+        }
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      }
+    };
+    draw();
+    if (canvasTimer) clearInterval(canvasTimer);
+    canvasTimer = setInterval(draw, 1000 / 30);
+    return canvas.captureStream(30).getVideoTracks()[0] || null;
+  }
+
   // ---------- carregar o vídeo ----------
   function disarm() {
     if (state.video) {
@@ -82,6 +129,10 @@
     }
     if (state.url) URL.revokeObjectURL(state.url);
     if (state.audioCtx) state.audioCtx.close().catch(() => {});
+    if (canvasTimer) {
+      clearInterval(canvasTimer);
+      canvasTimer = null;
+    }
     state.video = state.videoTrack = state.audioTrack = state.audioCtx = state.url = null;
     state.name = "";
     try {
@@ -137,9 +188,8 @@
     }
 
     await video.play();
-    const captured = video.captureStream ? video.captureStream() : null;
-    const videoTrack = captured && captured.getVideoTracks()[0];
-    if (!videoTrack) throw new Error("Não foi possível capturar o vídeo.");
+    const videoTrack = await captureVideoTrack(video);
+    if (!videoTrack) throw new Error("Não foi possível capturar o vídeo (o Chrome não entregou a imagem).");
 
     // vídeo sem som vira áudio em silêncio (o microfone real não é usado)
     Object.assign(state, {
