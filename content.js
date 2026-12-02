@@ -1,6 +1,25 @@
 (() => {
   "use strict";
 
+  // Ao atualizar a extensão com a LIVE no ar, o background injeta esta versão
+  // nova na aba (sem F5). A cópia antiga desta mesma extensão para sozinha.
+  const EXT_ID = chrome.runtime.id;
+  const INSTANCE = Math.random().toString(36).slice(2);
+  const shutdownHooks = [];
+  document.addEventListener("tlg-content-start", (e) => {
+    const d = e.detail || {};
+    if (d.ext === EXT_ID && d.instance !== INSTANCE) {
+      shutdownHooks.splice(0).forEach((fn) => {
+        try {
+          fn();
+        } catch (_) {}
+      });
+    }
+  });
+  setTimeout(() => {
+    document.dispatchEvent(new CustomEvent("tlg-content-start", { detail: { ext: EXT_ID, instance: INSTANCE } }));
+  }, 0);
+
   const SYNC_DEFAULTS = {
     enabled: false,
     clickDelayMs: 2000,
@@ -1197,7 +1216,8 @@
       pinState.busy = false;
     }
   }
-  setInterval(checkAutoPin, 1000);
+  const autoPinTimer = setInterval(checkAutoPin, 1000);
+  shutdownHooks.push(() => clearInterval(autoPinTimer), () => stopWatch());
 
   // Comando do painel: ping / force hud
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

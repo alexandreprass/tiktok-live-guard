@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "TikTok Live Guard",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Inicia a LIVE com um vídeo em loop (câmera virtual) e encerra por violação ou timer. Bolhas com cronômetro, espectadores e vendas.",
   "permissions": [
     "storage",
     "sidePanel",
-    "tabs"
+    "tabs",
+    "scripting"
   ],
   "host_permissions": [
     "https://shop.tiktok.com/*"
