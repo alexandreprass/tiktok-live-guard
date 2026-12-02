@@ -36,14 +36,31 @@ function buildPrompt(question, description, maxChars) {
   );
 }
 
-async function pickModel(apiKey) {
+// Modelos que não servem no endpoint de chat (multi-agente, imagem, voz…)
+const NOT_CHAT_RE = /multi[-_ ]?agent|agent|heavy|research|code|image|vision|imagine|embed|video|tts|voice|realtime|audio/i;
+
+async function pickModel(apiKey, bad = []) {
   const r = await fetch(XAI + "/models", { headers: { Authorization: "Bearer " + apiKey } });
   if (!r.ok) throw new Error(await apiError(r));
   const j = await r.json();
-  const ids = (j.data || []).map((m) => m.id).filter((id) => /grok/i.test(id) && !/image|vision|imagine|embed|video|tts|voice/i.test(id));
-  if (!ids.length) throw new Error("Nenhum modelo Grok disponível nesta chave.");
-  const score = (id) => (/fast|mini/i.test(id) ? 0 : 1) + (/reason/i.test(id) && !/non-reason/i.test(id) ? 1 : 0);
-  ids.sort((a, b) => score(a) - score(b) || b.localeCompare(a, undefined, { numeric: true }));
+  const ids = (j.data || [])
+    .map((m) => m.id)
+    .filter((id) => /grok/i.test(id) && !NOT_CHAT_RE.test(id) && !bad.includes(id));
+  if (!ids.length) throw new Error("Nenhum modelo Grok de chat disponível nesta chave. Digite um modelo no campo Modelo.");
+  // prefere rápido e sem "raciocínio" (responde mais rápido e mais barato)
+  const score = (id) =>
+    (/non-reason/i.test(id) ? 0 : /reason/i.test(id) ? 2 : 1) + (/fast|mini/i.test(id) ? 0 : 1);
+  const ver = (id) => (id.match(/\d+/g) || []).map(Number); // grok-4.20 > grok-4.7
+  const cmpVer = (a, b) => {
+    const va = ver(a);
+    const vb = ver(b);
+    for (let i = 0; i < Math.max(va.length, vb.length); i++) {
+      const d = (vb[i] || 0) - (va[i] || 0);
+      if (d) return d;
+    }
+    return 0;
+  };
+  ids.sort((a, b) => score(a) - score(b) || cmpVer(a, b));
   return ids[0];
 }
 
@@ -60,14 +77,37 @@ async function apiError(r) {
   return `Erro da API do Grok (${r.status}): ${String(msg).slice(0, 200)}`;
 }
 
-async function askGrok(question) {
+async function loadSettings() {
   const { autoReply: s0 } = await chrome.storage.local.get({ autoReply: AUTOREPLY_DEFAULTS });
-  const s = { ...AUTOREPLY_DEFAULTS, ...(s0 || {}) };
+  return { ...AUTOREPLY_DEFAULTS, ...(s0 || {}) };
+}
+
+// Erro de "modelo não serve para chat" → o modelo automático é trocado por outro
+const WRONG_MODEL_RE = /multi.?agent|not allowed on chat completions|not supported|does not exist|not found|invalid model|model/i;
+
+async function askGrok(question) {
+  try {
+    return await askGrokOnce(question);
+  } catch (e) {
+    const s = await loadSettings();
+    const msg = String(e && e.message ? e.message : e);
+    if (!(s.model || "").trim() && e.badModel && WRONG_MODEL_RE.test(msg)) {
+      const bad = [...new Set([...(s.badModels || []), e.badModel])];
+      await chrome.storage.local.set({ autoReply: { ...s, resolvedModel: "", badModels: bad } });
+      return await askGrokOnce(question); // tenta com outro modelo
+    }
+    throw e;
+  }
+}
+
+async function askGrokOnce(question) {
+  const s = await loadSettings();
   const apiKey = (s.apiKey || "").trim();
   if (!apiKey) throw new Error("Coloque a API KEY do Grok na AUTO-RESPOSTA.");
   let model = (s.model || "").trim() || s.resolvedModel;
+  if (model && !(s.model || "").trim() && NOT_CHAT_RE.test(model)) model = ""; // escolha antiga ruim
   if (!model) {
-    model = await pickModel(apiKey);
+    model = await pickModel(apiKey, s.badModels || []);
     await chrome.storage.local.set({ autoReply: { ...s, resolvedModel: model } });
   }
   const r = await fetch(XAI + "/chat/completions", {
@@ -81,9 +121,12 @@ async function askGrok(question) {
     }),
   });
   if (!r.ok) {
-    // modelo escolhido sumiu da conta: escolhe outro na próxima
-    if (r.status === 404 && !s.model) await chrome.storage.local.set({ autoReply: { ...s, resolvedModel: "" } });
-    throw new Error(await apiError(r));
+    const err = new Error(await apiError(r));
+    if (r.status === 400 || r.status === 404) err.badModel = model;
+    if ((s.model || "").trim() && WRONG_MODEL_RE.test(err.message)) {
+      err.message += ` — o modelo "${model}" não serve para isso; apague o campo Modelo para a extensão escolher sozinha.`;
+    }
+    throw err;
   }
   const j = await r.json();
   let text = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
