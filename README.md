@@ -76,3 +76,8 @@ Observações:
   *Mixagem estéreo / Stereo Mix*, *CABLE Output* do VB-Audio…), com volume próprio.
   Para mandar o som do PC (ex.: música no Media Player), use Mixagem estéreo ou um cabo virtual:
   o Chrome não captura alto-falantes diretamente, só entradas.
+- **Medidor de sinal** embaixo de cada volume: mostra se o som está chegando na LIVE.
+  “Sem sinal nesta fonte” = nenhum som está entrando nela (ex.: música tocando nos alto-falantes).
+- Música do PC com VB-Audio: em *Configurações → Sistema → Som → Mixer de volume*, mude a **saída**
+  do player para **CABLE Input** e escolha **CABLE Output** na extensão. Para continuar ouvindo:
+  *Painel de som → Gravação → CABLE Output → Propriedades → Escutar → Escutar este dispositivo*.

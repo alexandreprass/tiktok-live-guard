@@ -921,6 +921,7 @@
     const st = await camRequest({ type: "ARM", audio }, [], 30000);
     if (st.error) return { ok: false, error: st.error };
     if (!st.armed) return { ok: false, error: "A câmera virtual não ligou." };
+    step("audio", { secError: st.secError || "", suspended: !!st.audioSuspended, muted: !!st.muted });
 
     // fecha janelas que atrapalham: resumo da LIVE anterior ("Parabéns…") e
     // avisos promocionais do TikTok ("Aumente as vendas…" → Entendi)
@@ -1086,9 +1087,13 @@
       );
       return true;
     }
-    if (msg.type === "TLG_SET_AUDIO" || msg.type === "TLG_LIST_AUDIO") {
+    if (msg.type === "TLG_SET_AUDIO" || msg.type === "TLG_LIST_AUDIO" || msg.type === "TLG_LEVELS") {
       camRequest(
-        msg.type === "TLG_SET_AUDIO" ? { type: "SET_AUDIO", audio: msg.audio } : { type: "LIST_AUDIO" },
+        msg.type === "TLG_SET_AUDIO"
+          ? { type: "SET_AUDIO", audio: msg.audio }
+          : msg.type === "TLG_LEVELS"
+            ? { type: "LEVELS" }
+            : { type: "LIST_AUDIO" },
         [],
         10000
       ).then(

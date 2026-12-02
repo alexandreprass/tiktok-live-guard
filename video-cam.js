@@ -393,6 +393,31 @@
   window.addEventListener("pointerdown", unlockAudio, true);
   window.addEventListener("keydown", unlockAudio, true);
 
+  // Medidores de nível (depois do volume) para o painel mostrar se há sinal
+  const meterBuf = new Float32Array(1024);
+  function meterOf(node) {
+    if (!audio.ctx || !node) return null;
+    if (!node.__an) {
+      node.__an = audio.ctx.createAnalyser();
+      node.__an.fftSize = 1024;
+      node.connect(node.__an);
+    }
+    node.__an.getFloatTimeDomainData(meterBuf);
+    let peak = 0;
+    for (const x of meterBuf) peak = Math.max(peak, Math.abs(x));
+    return Math.round(peak * 1000) / 1000;
+  }
+  function levels() {
+    return {
+      ctx: audio.ctx ? audio.ctx.state : "none",
+      video: meterOf(audio.videoGain),
+      sec: audio.secNode ? meterOf(audio.secGain) : null,
+      secActive: !!audio.secNode,
+      secError: audio.secError,
+      secTrack: audio.secStream ? audio.secStream.getAudioTracks().map((t) => t.label + ":" + t.readyState + (t.muted ? ":muted" : ""))[0] : "",
+    };
+  }
+
   function teardownAudio() {
     stopSecondary();
     if (audio.ctx) audio.ctx.close().catch(() => {});
@@ -570,6 +595,8 @@
         await applySecondary();
         await tryResumeAudio();
         status({ reply: msg.reqId });
+      } else if (msg.type === "LEVELS") {
+        status({ reply: msg.reqId, levels: levels() });
       } else if (msg.type === "LIST_AUDIO") {
         const devices = await listAudioInputs();
         status({ reply: msg.reqId, devices });

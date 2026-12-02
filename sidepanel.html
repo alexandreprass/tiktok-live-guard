@@ -66,6 +66,7 @@
           <span>Volume do vídeo <b id="videoVolumeLabel">100%</b></span>
           <input id="videoVolume" type="range" min="0" max="200" step="5" value="100" />
         </label>
+        <div class="meter" title="Sinal do som do vídeo indo para a LIVE"><div id="videoMeter" class="meter-fill"></div></div>
 
         <div class="row" style="margin-top:6px">
           <span class="label">Fonte de áudio secundária</span>
@@ -81,10 +82,14 @@
           <span>Volume da fonte secundária <b id="secVolumeLabel">100%</b></span>
           <input id="secVolume" type="range" min="0" max="200" step="5" value="100" />
         </label>
+        <div class="meter" title="Sinal da fonte secundária indo para a LIVE"><div id="secMeter" class="meter-fill"></div></div>
+        <p id="secSignal" class="hint" style="margin-top:4px">Sinal: —</p>
         <p id="audioStatus" class="hint">
-          Para usar o som do PC (ex.: música no Media Player), escolha <b>Mixagem estéreo / Stereo Mix</b>
-          ou um cabo virtual (ex.: <b>CABLE Output</b> do VB-Audio). Alto-falantes não aparecem aqui:
-          o Chrome só captura <b>entradas</b>. Ajustes valem na hora, mesmo com a LIVE no ar.
+          <b>Música do PC (Media Player etc.):</b> o som do player vai para os alto-falantes, não para uma entrada.
+          Use o cabo virtual: no Windows, <b>Configurações → Sistema → Som → Mixer de volume</b>, mude a
+          <b>saída</b> do Media Player para <b>CABLE Input</b> e aqui escolha <b>CABLE Output</b>.
+          Para continuar ouvindo: Painel de som → Gravação → CABLE Output → Propriedades → Escutar →
+          “Escutar este dispositivo”. Ajustes valem na hora, mesmo com a LIVE no ar.
         </p>
       </section>
 

@@ -495,6 +495,52 @@ async function refreshAudioDevices() {
 }
 refreshAudioBtn.addEventListener("click", refreshAudioDevices);
 
+// ---- medidores de sinal (atualizam enquanto o painel está aberto) ----
+const videoMeterEl = document.getElementById("videoMeter");
+const secMeterEl = document.getElementById("secMeter");
+const secSignalEl = document.getElementById("secSignal");
+let silentSince = 0;
+let meterTabId = null;
+const pct = (v) => (v == null ? 0 : Math.min(100, Math.round(Math.sqrt(v) * 100)));
+
+async function pollLevels() {
+  if (document.hidden || !document.getElementById("tab-live").classList.contains("active")) return;
+  try {
+    if (!meterTabId) meterTabId = (await getLiveTab())?.id ?? null;
+    if (!meterTabId) return;
+    const r = await chrome.tabs.sendMessage(meterTabId, { type: "TLG_LEVELS" });
+    const L = r && r.levels;
+    if (!L || !r.armed) {
+      videoMeterEl.style.width = secMeterEl.style.width = "0%";
+      secSignalEl.textContent = "Sinal: aparece quando a câmera virtual estiver ligada (depois do COMEÇAR).";
+      return;
+    }
+    videoMeterEl.style.width = pct(L.video) + "%";
+    secMeterEl.style.width = pct(L.sec) + "%";
+    if (L.ctx === "suspended") {
+      secSignalEl.textContent = "⚠ Som bloqueado pelo Chrome: clique uma vez na página do TikTok para liberar.";
+    } else if (L.secError) {
+      secSignalEl.textContent = "⚠ " + L.secError;
+    } else if (!audioSettings.secDeviceId) {
+      secSignalEl.textContent = "Sinal: nenhuma fonte secundária escolhida.";
+    } else if (!L.secActive) {
+      secSignalEl.textContent = "Sinal: ligando a fonte…";
+    } else if (!L.sec || L.sec < 0.002) {
+      if (!silentSince) silentSince = Date.now();
+      secSignalEl.textContent =
+        Date.now() - silentSince > 3000
+          ? "⚠ Sem sinal nesta fonte: nenhum som está chegando nela. Toque a música e direcione o som para esta entrada (veja a dica abaixo)."
+          : "Sinal: aguardando…";
+    } else {
+      silentSince = 0;
+      secSignalEl.textContent = "✅ Sinal chegando na LIVE.";
+    }
+  } catch {
+    meterTabId = null;
+  }
+}
+setInterval(pollLevels, 300);
+
 async function uploadVideo(tabId, saved) {
   const file = saved.file;
   const total = Math.max(1, Math.ceil(file.size / CHUNK_BYTES));
