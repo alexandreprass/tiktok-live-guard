@@ -112,7 +112,14 @@
 
     await new Promise((resolve, reject) => {
       video.onloadedmetadata = resolve;
-      video.onerror = () => reject(new Error("Formato de vídeo não suportado pelo Chrome (use MP4 H.264 ou WebM)."));
+      video.onerror = () =>
+        reject(
+          new Error(
+            /\.mov$/i.test(file.name)
+              ? "Este .mov usa um codec que o Chrome não abre (HEVC/ProRes). Converta para MP4 H.264."
+              : "Formato de vídeo não suportado pelo Chrome (use MP4 H.264, MOV H.264 ou WebM)."
+          )
+        );
     });
 
     // Áudio: passa pelo WebAudio para ir só para a live, sem tocar no seu alto-falante
@@ -174,7 +181,7 @@
       <div data-el="status" style="font-size:12px;opacity:.85;margin-bottom:10px">Nenhum vídeo carregado.</div>
       <label style="display:block;text-align:center;background:#fe2c55;color:#fff;border-radius:8px;padding:8px;cursor:pointer;font-weight:600">
         Escolher vídeo do PC
-        <input data-el="file" type="file" accept="video/mp4,video/webm,video/*" style="display:none" />
+        <input data-el="file" type="file" accept="video/mp4,video/webm,video/quicktime,.mov,.mp4,.webm,.m4v,video/*" style="display:none" />
       </label>
       <button data-act="remove" style="width:100%;margin-top:6px;padding:7px;border-radius:8px;border:1px solid #555;background:transparent;color:#fff;cursor:pointer;display:none">Remover vídeo (voltar à câmera real)</button>
       <div style="font-size:11px;opacity:.7;margin-top:10px;line-height:1.4">

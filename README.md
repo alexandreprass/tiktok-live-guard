@@ -58,7 +58,7 @@ Faz um vídeo do PC aparecer como uma câmera para a página do TikTok Shop, toc
    (se a câmera já estava ligada, desligue e ligue de novo)
 
 Observações:
-- Use MP4 (H.264) ou WebM. O áudio do vídeo vai para a live e não toca no seu alto-falante.
+- Use MP4 (H.264), MOV (H.264) ou WebM. MOV em HEVC/ProRes (comum em iPhone/Mac) precisa ser convertido para MP4. O áudio do vídeo vai para a live e não toca no seu alto-falante.
 - Recarregar a página remove o vídeo; é preciso escolher de novo.
 - Só funciona se a página do TikTok Shop permitir iniciar a LIVE pelo navegador com webcam.
   Não funciona com o LIVE Studio (app de desktop).
