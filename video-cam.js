@@ -48,6 +48,7 @@
   };
 
   let upload = null;
+  let watchdog = null;
   let storedBlob = null;
   let storedName = "";
   let storedId = "";
@@ -213,28 +214,61 @@
   const OUT_H = 1920;
   let ticker = null;
 
-  // Relógio num Worker: o Chrome reduz setInterval para 1x/s em aba de fundo,
-  // mas mensagens de um Worker continuam chegando a ~30 fps.
-  function startTicker(fn) {
+  // Relógio do canvas: a cada quadro novo do vídeo (requestVideoFrameCallback)
+  // + setInterval de reserva. (Worker não serve: o CSP do TikTok bloqueia e o
+  // canvas ficava parado no 1º quadro — imagem congelada.)
+  function startTicker(fn, video) {
     stopTicker();
-    try {
-      const src = "let t=setInterval(()=>postMessage(0),1000/30);onmessage=()=>{clearInterval(t);close()}";
-      const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
-      const w = new Worker(url);
-      URL.revokeObjectURL(url);
-      w.onmessage = fn;
-      ticker = { stop: () => w.postMessage(0) };
-    } catch (_) {
-      const id = setInterval(fn, 1000 / 30);
-      ticker = { stop: () => clearInterval(id) };
-    }
+    let alive = true;
+    const id = setInterval(fn, 1000 / 30);
+    const onFrame = () => {
+      if (!alive) return;
+      fn();
+      video.requestVideoFrameCallback(onFrame);
+    };
+    if (video && typeof video.requestVideoFrameCallback === "function") video.requestVideoFrameCallback(onFrame);
+    ticker = {
+      stop: () => {
+        alive = false;
+        clearInterval(id);
+      },
+    };
   }
   function stopTicker() {
     if (ticker) ticker.stop();
     ticker = null;
   }
 
+  // Vídeo de até 1080x1920: a imagem sai direto do <video> (captureStream) —
+  // não depende de relógio e continua andando com a aba em segundo plano.
+  // Maior que isso (ex.: 4K): passa pelo canvas 1080x1920 para ficar leve.
   async function captureVideoTrack(video) {
+    const small = video.videoWidth * video.videoHeight <= OUT_W * OUT_H;
+    if (small && typeof video.captureStream === "function") {
+      try {
+        const stream = video.captureStream();
+        let track = stream.getVideoTracks()[0];
+        if (!track) {
+          track = await new Promise((resolve) => {
+            const t = setTimeout(() => resolve(null), 3000);
+            stream.addEventListener("addtrack", (e) => {
+              if (e.track && e.track.kind === "video") {
+                clearTimeout(t);
+                resolve(e.track);
+              }
+            });
+          });
+        }
+        if (track) {
+          outCanvas = null;
+          return track;
+        }
+      } catch (_) {}
+    }
+    return canvasCapture(video);
+  }
+
+  function canvasCapture(video) {
     const canvas = document.createElement("canvas");
     canvas.width = OUT_W;
     canvas.height = OUT_H;
@@ -253,7 +287,7 @@
       ctx.drawImage(video, Math.round((OUT_W - dw) / 2), Math.round((OUT_H - dh) / 2), dw, dh);
     };
     draw();
-    startTicker(draw);
+    startTicker(draw, video);
     outCanvas = canvas;
     return canvas.captureStream(30).getVideoTracks()[0] || null;
   }
@@ -390,6 +424,7 @@
     if (state.url) URL.revokeObjectURL(state.url);
     teardownAudio();
     stopTicker();
+    clearInterval(watchdog);
     Object.assign(state, { video: null, videoTrack: null, audioTrack: null, url: null, name: "", fileId: "", muted: false });
     try {
       md.dispatchEvent(new Event("devicechange"));
@@ -467,6 +502,25 @@
       video.addEventListener("pause", () => {
         if (state.video === video) video.play().catch(() => {});
       });
+      // vigia: se o vídeo parar de andar (pausado ou travado), dá play de novo
+      let lastT = -1;
+      let stuck = 0;
+      clearInterval(watchdog);
+      watchdog = setInterval(() => {
+        if (state.video !== video) return clearInterval(watchdog);
+        const t = video.currentTime;
+        if (video.paused || t === lastT) {
+          stuck++;
+          video.play().catch(() => {
+            video.muted = true;
+            state.muted = true;
+            video.play().catch(() => {});
+          });
+          if (stuck >= 2) video.currentTime = (t + 0.05) % (video.duration || Infinity);
+          post("TLG_CAM_STALL", { t: Math.round(t * 10) / 10, paused: video.paused, stuck });
+        } else stuck = 0;
+        lastT = t;
+      }, 2000);
       try {
         md.dispatchEvent(new Event("devicechange"));
       } catch (_) {}
