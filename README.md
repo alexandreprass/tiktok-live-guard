@@ -76,6 +76,10 @@ Observações:
   *Mixagem estéreo / Stereo Mix*, *CABLE Output* do VB-Audio…), com volume próprio.
   Para mandar o som do PC (ex.: música no Media Player), use Mixagem estéreo ou um cabo virtual:
   o Chrome não captura alto-falantes diretamente, só entradas.
+- **🖥 Som do PC**: na fonte secundária, escolha *Som do PC*. Aparece um botão rosa 🎵 na aba do
+  TikTok: clique, escolha **Tela inteira** e marque **Compartilhar áudio do sistema**. Entra na LIVE
+  tudo que toca no computador (só o som; a imagem da tela é descartada). Para parar: *Parar
+  compartilhamento* do Chrome ou troque a fonte.
 - **Medidor de sinal** embaixo de cada volume: mostra se o som está chegando na LIVE.
   “Sem sinal nesta fonte” = nenhum som está entrando nela (ex.: música tocando nos alto-falantes).
 - Música do PC com VB-Audio: em *Configurações → Sistema → Som → Mixer de volume*, mude a **saída**

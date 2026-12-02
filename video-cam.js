@@ -329,13 +329,134 @@
         audio.secNode.disconnect();
       } catch (_) {}
     }
-    if (audio.secStream) audio.secStream.getTracks().forEach((t) => t.stop());
+    // a captura do som do PC (sysStream) só para quando o usuário troca de fonte
+    if (audio.secStream && audio.secStream !== sys.stream) audio.secStream.getTracks().forEach((t) => t.stop());
     audio.secNode = audio.secStream = null;
     audio.secDeviceId = "";
   }
 
+  // ---------- som do PC (captura do sistema) ----------
+  // O Chrome só captura o som do sistema pelo compartilhamento de tela
+  // (getDisplayMedia), e isso exige um clique do usuário NA PÁGINA. Por isso
+  // aparece um botão na aba do TikTok; o usuário escolhe "Tela inteira" e
+  // marca "Compartilhar áudio do sistema". Só o áudio é usado.
+  const SYS_ID = "__system__";
+  const SYS_BTN_ID = "tlg-sys-audio-btn";
+  const sys = { stream: null, error: "", asking: false };
+  const sysAlive = () => !!(sys.stream && sys.stream.getAudioTracks().some((t) => t.readyState === "live"));
+
+  function hideSysButton() {
+    const b = document.getElementById(SYS_BTN_ID);
+    if (b) b.remove();
+  }
+  function showSysButton(text) {
+    const mount = () => {
+      let b = document.getElementById(SYS_BTN_ID);
+      if (!b) {
+        b = document.createElement("button");
+        b.id = SYS_BTN_ID;
+        b.type = "button";
+        Object.assign(b.style, {
+          position: "fixed",
+          left: "16px",
+          bottom: "16px",
+          zIndex: "2147483647",
+          background: "linear-gradient(135deg,#fe2c55,#ff5a7a)",
+          color: "#fff",
+          border: "none",
+          borderRadius: "12px",
+          padding: "12px 16px",
+          font: "600 14px system-ui,sans-serif",
+          boxShadow: "0 8px 24px rgba(0,0,0,.35)",
+          cursor: "pointer",
+          maxWidth: "320px",
+          textAlign: "left",
+          lineHeight: "1.35",
+        });
+        b.addEventListener("click", startSystemCapture);
+        document.documentElement.appendChild(b);
+      }
+      b.innerHTML =
+        text ||
+        "🎵 <b>Live Guard:</b> clique aqui para capturar o som do PC<br><span style='font-weight:400;font-size:12px'>Escolha <b>Tela inteira</b> e marque <b>Compartilhar áudio do sistema</b></span>";
+    };
+    if (document.body) mount();
+    else document.addEventListener("DOMContentLoaded", mount, { once: true });
+  }
+
+  async function startSystemCapture() {
+    if (sys.asking) return;
+    sys.asking = true;
+    sys.error = "";
+    try {
+      const s = await md.getDisplayMedia({
+        video: true,
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
+        systemAudio: "include",
+        selfBrowserSurface: "exclude",
+        surfaceSwitching: "exclude",
+        monitorTypeSurfaces: "include",
+      });
+      const at = s.getAudioTracks()[0];
+      if (!at) {
+        s.getTracks().forEach((t) => t.stop());
+        throw new Error("Nenhum áudio foi compartilhado. Escolha “Tela inteira” e marque “Compartilhar áudio do sistema”.");
+      }
+      // só o som interessa: desliga a imagem da tela
+      s.getVideoTracks().forEach((t) => t.stop());
+      sys.stream = new MediaStream([at]);
+      at.addEventListener("ended", () => {
+        if (sys.stream && sys.stream.getAudioTracks()[0] === at) {
+          sys.stream = null;
+          if (audio.secStream && audio.secStream.getAudioTracks()[0] === at) stopSecondary();
+          sys.error = "A captura do som do PC foi encerrada.";
+          post("TLG_CAM_SYS", { event: "ended" });
+          if ((audio.settings.secDeviceId || "") === SYS_ID) showSysButton();
+        }
+      });
+      hideSysButton();
+      post("TLG_CAM_SYS", { event: "started", label: at.label });
+      await applySecondary();
+    } catch (err) {
+      sys.error = err && err.name === "NotAllowedError" ? "Compartilhamento cancelado." : String(err && err.message ? err.message : err);
+      post("TLG_CAM_SYS", { event: "error", error: sys.error });
+      showSysButton(
+        "🎵 <b>Live Guard:</b> " +
+          sys.error +
+          "<br><span style='font-weight:400;font-size:12px'>Clique para tentar de novo — <b>Tela inteira</b> + <b>Compartilhar áudio do sistema</b></span>"
+      );
+    } finally {
+      sys.asking = false;
+    }
+  }
+
+  function stopSystemCapture() {
+    if (sys.stream) sys.stream.getTracks().forEach((t) => t.stop());
+    sys.stream = null;
+    hideSysButton();
+  }
+
   async function applySecondary() {
     const want = audio.settings.secDeviceId || "";
+    if (want !== SYS_ID && (sys.stream || document.getElementById(SYS_BTN_ID))) {
+      if (audio.secDeviceId === SYS_ID) stopSecondary();
+      stopSystemCapture();
+    }
+    if (want === SYS_ID) {
+      if (!sysAlive()) {
+        if (audio.secDeviceId === SYS_ID) stopSecondary();
+        showSysButton();
+        return;
+      }
+      if (!audio.ctx || (audio.secDeviceId === SYS_ID && audio.secNode)) return;
+      stopSecondary();
+      audio.secError = "";
+      audio.secStream = sys.stream;
+      audio.secNode = audio.ctx.createMediaStreamSource(sys.stream);
+      audio.secNode.connect(audio.secGain);
+      audio.secDeviceId = SYS_ID;
+      return;
+    }
     if (!audio.ctx || want === audio.secDeviceId) return;
     stopSecondary();
     audio.secError = "";
@@ -413,7 +534,8 @@
       video: meterOf(audio.videoGain),
       sec: audio.secNode ? meterOf(audio.secGain) : null,
       secActive: !!audio.secNode,
-      secError: audio.secError,
+      secError: audio.secError || ((audio.settings.secDeviceId || "") === SYS_ID ? sys.error : ""),
+      sysNeedsClick: (audio.settings.secDeviceId || "") === SYS_ID && !sysAlive(),
       secTrack: audio.secStream ? audio.secStream.getAudioTracks().map((t) => t.label + ":" + t.readyState + (t.muted ? ":muted" : ""))[0] : "",
     };
   }

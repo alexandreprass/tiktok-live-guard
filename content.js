@@ -797,6 +797,7 @@
     if (ev.source !== window || !ev.data || ev.data.__tlgFromCam !== true) return;
     const d = ev.data;
     if (d.type === "TLG_CAM_USED") debugLog("cam:used", { video: d.video, audio: d.audio });
+    if (d.type === "TLG_CAM_SYS") debugLog("cam:system-audio", { event: d.event, label: d.label, error: d.error });
     if (d.type === "TLG_CAM_STALL") debugLog("cam:stall", { t: d.t, paused: d.paused, stuck: d.stuck });
     if (d.reply && camWaiting.has(d.reply)) {
       const done = camWaiting.get(d.reply);

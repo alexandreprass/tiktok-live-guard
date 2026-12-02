@@ -406,6 +406,9 @@ const secVolumeInput = document.getElementById("secVolume");
 const secVolumeLabel = document.getElementById("secVolumeLabel");
 const refreshAudioBtn = document.getElementById("refreshAudio");
 const audioStatusEl = document.getElementById("audioStatus");
+const SYSTEM_AUDIO_ID = "__system__";
+const SYS_CLICK_MSG =
+  "👉 Na aba do TikTok, clique no botão rosa 🎵 (canto inferior esquerdo), escolha “Tela inteira” e marque “Compartilhar áudio do sistema”.";
 const AUDIO_DEFAULTS = { videoMuted: false, videoVolume: 1, secDeviceId: "", secLabel: "", secVolume: 1 };
 let audioSettings = { ...AUDIO_DEFAULTS };
 const AUDIO_HINT = audioStatusEl.innerHTML;
@@ -486,8 +489,9 @@ async function refreshAudioDevices() {
   const keep = audioSettings.secDeviceId;
   secSourceSelect.innerHTML = "";
   secSourceSelect.add(new Option("Nenhuma", ""));
+  secSourceSelect.add(new Option("🖥 Som do PC (tudo que toca no computador)", SYSTEM_AUDIO_ID));
   r.devices.forEach((d) => secSourceSelect.add(new Option(d.label, d.id)));
-  if (keep && !r.devices.some((d) => d.id === keep)) {
+  if (keep && keep !== SYSTEM_AUDIO_ID && !r.devices.some((d) => d.id === keep)) {
     secSourceSelect.add(new Option((audioSettings.secLabel || "Fonte salva") + " (não encontrada)", keep));
   }
   secSourceSelect.value = keep || "";
@@ -512,7 +516,20 @@ async function pollLevels() {
     const L = r && r.levels;
     if (!L || !r.armed) {
       videoMeterEl.style.width = secMeterEl.style.width = "0%";
-      secSignalEl.textContent = "Sinal: aparece quando a câmera virtual estiver ligada (depois do COMEÇAR).";
+      secSignalEl.textContent =
+        L && L.sysNeedsClick
+          ? SYS_CLICK_MSG
+          : L && L.secError
+            ? "⚠ " + L.secError
+            : audioSettings.secDeviceId === SYSTEM_AUDIO_ID && L && !L.sysNeedsClick
+              ? "✅ Som do PC capturado — entra na LIVE quando ela começar."
+              : "Sinal: aparece quando a câmera virtual estiver ligada (depois do COMEÇAR).";
+      return;
+    }
+    if (L.sysNeedsClick) {
+      videoMeterEl.style.width = pct(L.video) + "%";
+      secMeterEl.style.width = "0%";
+      secSignalEl.textContent = (L.secError ? "⚠ " + L.secError + " " : "") + SYS_CLICK_MSG;
       return;
     }
     videoMeterEl.style.width = pct(L.video) + "%";
