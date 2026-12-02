@@ -43,7 +43,7 @@ Não precisa deixar um popup flutuante: o side panel fica fixo enquanto você us
 | `sidepanel.html` | UI do painel lateral |
 | `sidepanel.js` / `.css` | Controles + cronômetro |
 | `content.js` | Detecção + cliques na página |
-| `background.js` | Abre side panel no clique do ícone |
+| `background.js` | Abre o painel; chama o Grok (AUTO-RESPOSTA); reinjeta a extensão ao atualizar |
 | `manifest.json` | MV3 + permissão `sidePanel` |
 | `video-cam.js` | Câmera virtual com o vídeo em loop + mixer de áudio (roda no contexto da página) |
 
@@ -75,6 +75,18 @@ Observações:
 - A cada **X segundos** (padrão: 60) renova: **desfixa e fixa de novo**, ou clica em **“+60 s”**
   (se o botão não aparecer, desfixa e fixa).
 - Funciona também em LIVE iniciada sem o COMEÇAR. Com duas cópias da extensão ligadas, só uma fixa.
+
+### 🤖 AUTO-RESPOSTA (aba 🎬 Live)
+- **ATIVAR** on/off, **Descrição do produto** (vai para a IA) e **API KEY do Grok** (xAI).
+- Com a LIVE no ar, lê os comentários **novos** do chat, manda as perguntas ao Grok e responde no
+  chat assim: `@nome "pergunta" resposta` (cortado no limite do chat, padrão 100 letras).
+- Pedido enviado ao Grok: “formule uma resposta para a seguinte pergunta: …” + DESCRIÇÃO DO PRODUTO
+  + Observações (respostas curtas; só sobre o produto, irônico em comentário engraçado; só a
+  resposta; ofensa → OFENSA). A extensão acrescenta um limite de caracteres por causa do chat.
+- Resposta **OFENSA** = não responde. Comentários antigos (antes de ligar) não são respondidos.
+- **Responder**: só perguntas (padrão) ou todos os comentários. **Intervalo mín.** entre respostas.
+- **Modelo**: vazio = escolhe sozinho um modelo rápido da sua conta. Botão **🧪 Testar resposta**.
+- A chave fica só no armazenamento local da extensão e é usada só pelo background (nunca na página).
 
 ### Áudio (aba 🎬 Live)
 - **Som do vídeo**: liga/desliga e volume (0–200%). Vale na hora, com a LIVE no ar.

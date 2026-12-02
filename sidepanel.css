@@ -480,3 +480,21 @@ footer .muted {
   gap: 8px;
   margin-top: 10px;
 }
+
+/* ---------- auto-resposta ---------- */
+.field textarea {
+  background: #0f0f12;
+  border: 1px solid #33333d;
+  border-radius: 8px;
+  color: #fff;
+  padding: 8px 10px;
+  font: 13px system-ui, sans-serif;
+  resize: vertical;
+  min-height: 70px;
+}
+
+.field textarea:focus,
+.field select:focus {
+  outline: 1px solid #25f4ee;
+  border-color: #25f4ee;
+}

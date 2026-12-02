@@ -533,6 +533,91 @@ chrome.storage.local.get({ autoPin: AUTOPIN_DEFAULTS }).then((d) => {
   paintAutoPin();
 });
 
+// ================= AUTO-RESPOSTA =================
+const arToggle = document.getElementById("arToggle");
+const arDescription = document.getElementById("arDescription");
+const arApiKey = document.getElementById("arApiKey");
+const arMode = document.getElementById("arMode");
+const arGap = document.getElementById("arGap");
+const arModel = document.getElementById("arModel");
+const arMaxChars = document.getElementById("arMaxChars");
+const arTestQ = document.getElementById("arTestQ");
+const arTestBtn = document.getElementById("arTest");
+const arStatus = document.getElementById("arStatus");
+const AR_DEFAULTS = { enabled: false, description: "", apiKey: "", mode: "questions", minGapSec: 8, model: "", resolvedModel: "", maxChars: 100 };
+let arSettings = { ...AR_DEFAULTS };
+
+function paintAutoReply() {
+  applyToggleUI(arToggle, !!arSettings.enabled);
+  arDescription.value = arSettings.description;
+  arApiKey.value = arSettings.apiKey;
+  arMode.value = arSettings.mode;
+  arGap.value = arSettings.minGapSec;
+  arModel.value = arSettings.model;
+  arModel.placeholder = arSettings.resolvedModel ? "automático: " + arSettings.resolvedModel : "automático";
+  arMaxChars.value = arSettings.maxChars;
+}
+async function saveAutoReply() {
+  const cur = (await chrome.storage.local.get({ autoReply: AR_DEFAULTS })).autoReply || {};
+  arSettings = {
+    ...AR_DEFAULTS,
+    ...cur,
+    enabled: arSettings.enabled,
+    description: arDescription.value.trim(),
+    apiKey: arApiKey.value.trim(),
+    mode: arMode.value === "all" ? "all" : "questions",
+    minGapSec: Math.min(120, Math.max(3, Math.round(Number(arGap.value) || 8))),
+    model: arModel.value.trim(),
+    maxChars: Math.min(300, Math.max(60, Math.round(Number(arMaxChars.value) || 100))),
+  };
+  if (arSettings.model !== (cur.model || "")) arSettings.resolvedModel = "";
+  await chrome.storage.local.set({ autoReply: arSettings });
+  paintAutoReply();
+  const { apiKey, ...safe } = arSettings;
+  await panelLog("autoreply:saved", { ...safe, hasKey: !!apiKey, description: safe.description.length + " letras" });
+}
+arToggle.addEventListener("click", async () => {
+  if (!arSettings.enabled && (!arApiKey.value.trim() || !arDescription.value.trim())) {
+    arStatus.textContent = "⚠ Preencha a descrição do produto e a API KEY do Grok antes de ativar.";
+    return;
+  }
+  arSettings.enabled = !arSettings.enabled;
+  await saveAutoReply();
+  arStatus.textContent = arSettings.enabled
+    ? "✅ AUTO-RESPOSTA ligada: responde as perguntas novas do chat enquanto a LIVE estiver no ar."
+    : "AUTO-RESPOSTA desligada.";
+});
+[arDescription, arApiKey, arMode, arGap, arModel, arMaxChars].forEach((el) => el.addEventListener("change", saveAutoReply));
+arTestBtn.addEventListener("click", async () => {
+  await saveAutoReply();
+  const q = arTestQ.value.trim() || "quanto custa?";
+  arStatus.textContent = "Perguntando ao Grok…";
+  arTestBtn.disabled = true;
+  try {
+    const r = await chrome.runtime.sendMessage({ type: "TLG_GROK_TEST", question: q });
+    if (!r || !r.ok) {
+      arStatus.textContent = "⚠ " + ((r && r.error) || "sem resposta do background");
+    } else {
+      const ans = String(r.text || "");
+      const offense = /^ofensa\b/i.test(ans.replace(/[^\p{L}\s]/gu, "").trim());
+      arStatus.textContent = offense
+        ? `Grok respondeu OFENSA → essa mensagem seria ignorada. (${r.model}, ${(r.ms / 1000).toFixed(1)} s)`
+        : `No chat ficaria: @cliente "${q}" ${ans}  — (${r.model}, ${(r.ms / 1000).toFixed(1)} s)`;
+      const cur = (await chrome.storage.local.get({ autoReply: AR_DEFAULTS })).autoReply || {};
+      arSettings = { ...AR_DEFAULTS, ...cur };
+      paintAutoReply();
+    }
+  } catch (e) {
+    arStatus.textContent = "⚠ " + (e && e.message ? e.message : e);
+  } finally {
+    arTestBtn.disabled = false;
+  }
+});
+chrome.storage.local.get({ autoReply: AR_DEFAULTS }).then((d) => {
+  arSettings = { ...AR_DEFAULTS, ...(d.autoReply || {}) };
+  paintAutoReply();
+});
+
 // ---- medidores de sinal (atualizam enquanto o painel está aberto) ----
 const videoMeterEl = document.getElementById("videoMeter");
 const secMeterEl = document.getElementById("secMeter");

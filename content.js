@@ -1219,6 +1219,255 @@
   const autoPinTimer = setInterval(checkAutoPin, 1000);
   shutdownHooks.push(() => clearInterval(autoPinTimer), () => stopWatch());
 
+  // ---------- AUTO-RESPOSTA (Grok) ----------
+  // Lê os comentários novos do chat da LIVE, manda as perguntas para o Grok
+  // (via background.js, com a descrição do produto) e responde no chat
+  // citando o nome e a pergunta da pessoa.
+  const AUTOREPLY_DEFAULTS = { enabled: false, mode: "questions", minGapSec: 8, maxChars: 100 };
+  let autoReply = { ...AUTOREPLY_DEFAULTS };
+  const ar = {
+    seen: new WeakSet(),
+    primed: false,
+    queue: [],
+    busy: false,
+    lastSentAt: 0,
+    sent: [],
+    loggedDom: false,
+    wasLive: false,
+  };
+  const SYSTEM_RE =
+    /\b(entrou|juntou-se|se juntou|come[çc]ou a seguir|seguiu|compartilhou|curtiu|enviou|joined|followed|shared|liked the live|sent)\b/i;
+  const QUESTION_RE =
+    /\?|^(quanto|qual|quais|como|onde|quando|quem|porque|por que|tem|teria|serve|funciona|vem|pode|posso|d[áa] pra|da para|faz|aceita|frete|entrega|pre[çc]o|valor|garantia|cabe|precisa|[ée] original|[ée] bom|cad[êe])\b/i;
+  const CHAT_INPUT_RE = /digite|diga algo|comente|comentar|escreva|say something|add comment|type/i;
+
+  chrome.storage.local.get({ autoReply: AUTOREPLY_DEFAULTS }).then((d) => {
+    autoReply = { ...AUTOREPLY_DEFAULTS, ...(d.autoReply || {}) };
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.autoReply) {
+      const was = autoReply.enabled;
+      autoReply = { ...AUTOREPLY_DEFAULTS, ...(changes.autoReply.newValue || {}) };
+      if (autoReply.enabled && !was) {
+        ar.primed = false; // não responde comentários antigos
+        debugLog("autoreply:on", { mode: autoReply.mode, minGapSec: autoReply.minGapSec, maxChars: autoReply.maxChars });
+      }
+      if (!autoReply.enabled && was) {
+        ar.queue = [];
+        debugLog("autoreply:off");
+      }
+    }
+  });
+
+  function ownsAutoReply() {
+    const me = EXT_ID;
+    const raw = document.documentElement.getAttribute("data-tlg-autoreply") || "";
+    const [owner, ts] = raw.split("|");
+    if (owner && owner !== me && Date.now() - Number(ts) < 6000) return false;
+    document.documentElement.setAttribute("data-tlg-autoreply", me + "|" + Date.now());
+    return true;
+  }
+
+  function getChatInput() {
+    return [...document.querySelectorAll("textarea, input[type='text'], input:not([type]), [contenteditable='true']")].find(
+      (el) => visible(el) && CHAT_INPUT_RE.test((el.getAttribute("placeholder") || "") + " " + (el.getAttribute("aria-label") || ""))
+    );
+  }
+
+  // Área do chat: sobe a partir do campo de mensagem até achar o bloco do "Chat"
+  function getChatRoot() {
+    const input = getChatInput();
+    let el = input;
+    for (let i = 0; el && i < 12; i++, el = el.parentElement) {
+      if (/todos os coment[áa]rios|all comments/i.test(textOf(el))) return el;
+    }
+    return null;
+  }
+
+  // Lista de mensagens = o elemento dentro do chat com mais filhos que têm
+  // "nome + mensagem" (ignora cabeçalho/abas, que têm um texto só)
+  function getMessageList(root) {
+    let best = null;
+    let bestN = 0;
+    for (const el of root.querySelectorAll("div, ul")) {
+      const kids = el.children;
+      if (!kids.length) continue;
+      let n = 0;
+      for (const k of kids) if (parseRow(k)) n++;
+      if (n > bestN || (n === bestN && n > 0 && best && best.contains(el))) {
+        best = el;
+        bestN = n;
+      }
+    }
+    return bestN >= 1 ? best : null;
+  }
+
+  function leafTexts(el) {
+    const out = [];
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const t = (n.nodeValue || "").replace(/\s+/g, " ").trim();
+      if (t) out.push(t);
+    }
+    return out;
+  }
+
+  function parseRow(row) {
+    const leaves = leafTexts(row);
+    if (leaves.length < 2) return null;
+    const name = leaves[0].replace(/[:：]\s*$/, "").trim();
+    const text = leaves.slice(1).join(" ").replace(/^[:：]\s*/, "").trim();
+    if (!name || !text || name.length > 40) return null;
+    return { name, text };
+  }
+
+  function sanitizedHtml(el, max = 1500) {
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll("svg, img, style, script").forEach((n) => n.remove());
+    return clone.outerHTML.replace(/\s(style|data-[\w-]+|src|href)="[^"]*"/g, "").slice(0, max);
+  }
+
+  function scanChat() {
+    if (!autoReply.enabled) return;
+    const live = isLiveRunning();
+    if (!live) {
+      ar.wasLive = false;
+      return;
+    }
+    if (!ownsAutoReply()) return;
+    if (!ar.wasLive) {
+      ar.wasLive = true;
+      ar.primed = false;
+      ar.loggedDom = false;
+    }
+    const root = getChatRoot();
+    if (!root) {
+      if (!ar.loggedDom) {
+        ar.loggedDom = true;
+        debugLog("autoreply:no-chat", "campo do chat não encontrado");
+      }
+      return;
+    }
+    if (!ar.primed) {
+      // ao ligar: tudo que já está no chat conta como visto (não responde o passado)
+      root.querySelectorAll("*").forEach((el) => ar.seen.add(el));
+    }
+    const list = getMessageList(root);
+    if (!list) {
+      ar.primed = true;
+      return;
+    }
+    const rows = [...list.children];
+    if (!ar.loggedDom) {
+      ar.loggedDom = true;
+      debugLog("autoreply:dom", {
+        input: (getChatInput() || {}).placeholder || null,
+        rows: rows.length,
+        sample: rows.slice(-3).map((r) => ({ parsed: parseRow(r), html: sanitizedHtml(r, 400) })),
+      });
+    }
+    if (!ar.primed) {
+      rows.forEach((r) => ar.seen.add(r));
+      ar.primed = true;
+      debugLog("autoreply:primed", { ignored: rows.length });
+      return;
+    }
+    for (const row of rows) {
+      if (ar.seen.has(row)) continue;
+      ar.seen.add(row);
+      const msg = parseRow(row);
+      if (!msg) continue;
+      if (ar.sent.some((s) => s === msg.text || msg.text.startsWith(s.slice(0, 30)))) continue; // nossa resposta
+      if (SYSTEM_RE.test(msg.text) && !msg.text.includes("?")) continue;
+      if (autoReply.mode !== "all" && !QUESTION_RE.test(msg.text)) continue;
+      ar.queue.push(msg);
+      if (ar.queue.length > 5) ar.queue.shift();
+      debugLog("autoreply:queued", msg);
+    }
+    processReplyQueue();
+  }
+
+  function composeReply(name, question, answer, maxChars) {
+    const max = Math.max(60, Number(maxChars) || 100);
+    let q = question.replace(/\s+/g, " ").trim();
+    const qMax = Math.max(15, Math.floor(max * 0.4) - name.length - 6);
+    if (q.length > qMax) q = q.slice(0, qMax - 1).trimEnd() + "…";
+    const prefix = `@${name} "${q}" `;
+    let a = answer.replace(/\s+/g, " ").trim();
+    const room = max - prefix.length;
+    if (a.length > room) a = a.slice(0, Math.max(10, room - 1)).trimEnd() + "…";
+    return prefix + a;
+  }
+
+  async function sendChatMessage(text) {
+    const input = getChatInput();
+    if (!input) return { ok: false, error: "campo do chat não encontrado" };
+    if (input.isContentEditable) {
+      input.focus();
+      document.execCommand("selectAll", false, null);
+      document.execCommand("insertText", false, text);
+    } else setInputValue(input, text);
+    input.focus();
+    const key = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+    input.dispatchEvent(new KeyboardEvent("keydown", key));
+    input.dispatchEvent(new KeyboardEvent("keypress", key));
+    input.dispatchEvent(new KeyboardEvent("keyup", key));
+    await sleep(600);
+    const still = input.isContentEditable ? textOf(input) : input.value;
+    if (still && still.trim()) {
+      // Enter não enviou: procura o botão de enviar perto do campo
+      let el = input.parentElement;
+      let btn = null;
+      for (let i = 0; el && i < 4 && !btn; i++, el = el.parentElement) {
+        btn = [...el.querySelectorAll("button, [role='button']")].find(
+          (b) => visible(b) && !b.disabled && !CHAT_INPUT_RE.test(textOf(b))
+        );
+      }
+      if (btn) {
+        clickOnce(btn);
+        await sleep(600);
+      }
+      const after = input.isContentEditable ? textOf(input) : input.value;
+      return after && after.trim() ? { ok: false, error: "mensagem não saiu do campo", via: btn ? "button" : "enter" } : { ok: true, via: "button" };
+    }
+    return { ok: true, via: "enter" };
+  }
+
+  async function processReplyQueue() {
+    if (ar.busy || !ar.queue.length || !autoReply.enabled) return;
+    const gap = Math.max(3, Number(autoReply.minGapSec) || 8) * 1000;
+    if (Date.now() - ar.lastSentAt < gap) return;
+    ar.busy = true;
+    const msg = ar.queue.shift();
+    try {
+      const t0 = Date.now();
+      const r = await chrome.runtime.sendMessage({ type: "TLG_GROK", question: msg.text, name: msg.name });
+      if (!r || !r.ok) {
+        debugLog("autoreply:grok-error", { error: r && r.error, question: msg.text });
+        return;
+      }
+      const answer = String(r.text || "").trim();
+      if (!answer) return;
+      if (/^ofensa\b/i.test(answer.replace(/[^\p{L}\s]/gu, "").trim())) {
+        debugLog("autoreply:offense-skipped", { name: msg.name, text: msg.text });
+        return;
+      }
+      const reply = composeReply(msg.name, msg.text, answer, autoReply.maxChars);
+      const res = await sendChatMessage(reply);
+      ar.lastSentAt = Date.now();
+      ar.sent.push(reply);
+      if (ar.sent.length > 30) ar.sent.shift();
+      debugLog("autoreply:sent", { ok: res.ok, via: res.via, error: res.error, ms: Date.now() - t0, model: r.model, reply });
+    } catch (e) {
+      debugLog("autoreply:error", String(e && e.message ? e.message : e));
+    } finally {
+      ar.busy = false;
+    }
+  }
+
+  const autoReplyTimer = setInterval(scanChat, 1500);
+  shutdownHooks.push(() => clearInterval(autoReplyTimer));
+
   // Comando do painel: ping / force hud
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !msg.type) return;
