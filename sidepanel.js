@@ -225,7 +225,7 @@ const startTimerTooInput = document.getElementById("startTimerToo");
 const startLiveBtn = document.getElementById("startLive");
 const videoStatusEl = document.getElementById("videoStatus");
 
-const CHUNK_BYTES = 4 * 1024 * 1024;
+const CHUNK_BYTES = 8 * 1024 * 1024;
 
 function setVideoStatus(text, isError) {
   videoStatusEl.textContent = text;
@@ -322,6 +322,104 @@ function blobToBase64(blob) {
   });
 }
 
+// ================= ÁUDIO =================
+const videoSoundToggle = document.getElementById("videoSoundToggle");
+const videoVolumeInput = document.getElementById("videoVolume");
+const videoVolumeLabel = document.getElementById("videoVolumeLabel");
+const secSourceSelect = document.getElementById("secSource");
+const secVolumeInput = document.getElementById("secVolume");
+const secVolumeLabel = document.getElementById("secVolumeLabel");
+const refreshAudioBtn = document.getElementById("refreshAudio");
+const audioStatusEl = document.getElementById("audioStatus");
+const AUDIO_DEFAULTS = { videoMuted: false, videoVolume: 1, secDeviceId: "", secLabel: "", secVolume: 1 };
+let audioSettings = { ...AUDIO_DEFAULTS };
+const AUDIO_HINT = audioStatusEl.innerHTML;
+
+function paintAudio() {
+  applyToggleUI(videoSoundToggle, !audioSettings.videoMuted);
+  videoVolumeInput.value = Math.round(audioSettings.videoVolume * 100);
+  videoVolumeLabel.textContent = videoVolumeInput.value + "%";
+  secVolumeInput.value = Math.round(audioSettings.secVolume * 100);
+  secVolumeLabel.textContent = secVolumeInput.value + "%";
+  if (audioSettings.secDeviceId && ![...secSourceSelect.options].some((o) => o.value === audioSettings.secDeviceId)) {
+    secSourceSelect.add(new Option(audioSettings.secLabel || "Fonte salva", audioSettings.secDeviceId));
+  }
+  secSourceSelect.value = audioSettings.secDeviceId || "";
+}
+
+function audioForPage() {
+  const { videoMuted, videoVolume, secDeviceId, secVolume } = audioSettings;
+  return { videoMuted, videoVolume, secDeviceId, secVolume };
+}
+
+let audioPushTimer = null;
+async function saveAndPushAudio() {
+  await chrome.storage.local.set({ liveAudio: audioSettings });
+  clearTimeout(audioPushTimer);
+  audioPushTimer = setTimeout(async () => {
+    const tab = await getLiveTab().catch(() => null);
+    if (!tab) return;
+    try {
+      const r = await chrome.tabs.sendMessage(tab.id, { type: "TLG_SET_AUDIO", audio: audioForPage() });
+      if (r && r.secError) audioStatusEl.textContent = r.secError;
+      else if (r && r.armed) audioStatusEl.textContent = "✅ Áudio atualizado na LIVE.";
+      else audioStatusEl.innerHTML = AUDIO_HINT;
+    } catch {
+      /* aba sem a extensão ainda: vale no próximo COMEÇAR */
+    }
+  }, 150);
+}
+
+videoSoundToggle.addEventListener("click", () => {
+  audioSettings.videoMuted = !audioSettings.videoMuted;
+  paintAudio();
+  saveAndPushAudio();
+});
+videoVolumeInput.addEventListener("input", () => {
+  audioSettings.videoVolume = Number(videoVolumeInput.value) / 100;
+  videoVolumeLabel.textContent = videoVolumeInput.value + "%";
+  saveAndPushAudio();
+});
+secVolumeInput.addEventListener("input", () => {
+  audioSettings.secVolume = Number(secVolumeInput.value) / 100;
+  secVolumeLabel.textContent = secVolumeInput.value + "%";
+  saveAndPushAudio();
+});
+secSourceSelect.addEventListener("change", () => {
+  audioSettings.secDeviceId = secSourceSelect.value;
+  audioSettings.secLabel = secSourceSelect.selectedOptions[0] ? secSourceSelect.selectedOptions[0].text : "";
+  saveAndPushAudio();
+});
+
+async function refreshAudioDevices() {
+  const tab = await getLiveTab().catch(() => null);
+  if (!tab) {
+    audioStatusEl.textContent = "Abra o Console de LIVE para listar as fontes de áudio.";
+    return;
+  }
+  audioStatusEl.textContent = "Buscando fontes de áudio…";
+  let r = null;
+  try {
+    r = await chrome.tabs.sendMessage(tab.id, { type: "TLG_LIST_AUDIO" });
+  } catch {
+    r = null;
+  }
+  if (!r || !r.ok || !Array.isArray(r.devices)) {
+    audioStatusEl.textContent = "A aba do TikTok não respondeu. Dê F5 nela e clique em ⟳.";
+    return;
+  }
+  const keep = audioSettings.secDeviceId;
+  secSourceSelect.innerHTML = "";
+  secSourceSelect.add(new Option("Nenhuma", ""));
+  r.devices.forEach((d) => secSourceSelect.add(new Option(d.label, d.id)));
+  if (keep && !r.devices.some((d) => d.id === keep)) {
+    secSourceSelect.add(new Option((audioSettings.secLabel || "Fonte salva") + " (não encontrada)", keep));
+  }
+  secSourceSelect.value = keep || "";
+  audioStatusEl.innerHTML = r.devices.length ? AUDIO_HINT : "Nenhuma entrada de áudio encontrada.";
+}
+refreshAudioBtn.addEventListener("click", refreshAudioDevices);
+
 async function uploadVideo(tabId, saved) {
   const file = saved.file;
   const total = Math.max(1, Math.ceil(file.size / CHUNK_BYTES));
@@ -336,6 +434,7 @@ async function uploadVideo(tabId, saved) {
       total,
       name: file.name,
       mime: file.type || "video/mp4",
+      fileId: saved.id,
       b64,
     });
     if (!res || !res.ok) throw new Error((res && res.error) || "A aba não recebeu o vídeo.");
@@ -362,15 +461,35 @@ startLiveBtn.addEventListener("click", async () => {
       return setVideoStatus("A aba do TikTok não respondeu. Dê F5 nela (depois de recarregar a extensão) e tente de novo.", true);
     }
 
-    if (!(st.hasVideo && st.name === saved.file.name)) {
-      await uploadVideo(tab.id, saved);
+    if (!(st.hasVideo && st.fileId === saved.id)) {
+      // caminho rápido: a aba lê o arquivo direto da extensão
+      setVideoStatus("Carregando o vídeo na aba…");
+      const t0 = Date.now();
+      let fast = null;
+      try {
+        fast = await chrome.tabs.sendMessage(tab.id, { type: "TLG_LOAD_VIDEO" });
+      } catch {
+        fast = null;
+      }
+      await panelLog("video:load", { fast: !!(fast && fast.ok), ms: Date.now() - t0, error: fast && fast.error });
+      if (!fast || !fast.ok) await uploadVideo(tab.id, saved); // plano B: em pedaços
     }
 
-    setVideoStatus(practiceInput.checked ? "Abrindo LIVE de Prática…" : "Iniciando a LIVE…");
+    // timer: um timer antigo já vencido encerraria a LIVE nova na hora
+    const timerNow = await chrome.storage.local.get(LOCAL_DEFAULTS);
+    const timerExpired = timerNow.timerRunning && Number(timerNow.timerEndAt) <= Date.now();
+    if (timerExpired || (startTimerTooInput.checked && !practiceInput.checked && timerNow.timerRunning)) {
+      await chrome.storage.local.set({ timerRunning: false, timerEndAt: 0, timerFinished: false });
+      stopTick();
+      await refreshTimerFromStorage();
+    }
+
+    setVideoStatus(practiceInput.checked ? "Abrindo LIVE de Prática…" : "Iniciando a LIVE… (pode levar até 30 s)");
     const res = await chrome.tabs.sendMessage(tab.id, {
       type: "TLG_START_LIVE",
       title: liveTitleInput.value.trim(),
       practice: practiceInput.checked,
+      audio: audioForPage(),
     });
     await panelLog("live:result", res);
 
@@ -387,8 +506,7 @@ startLiveBtn.addEventListener("click", async () => {
     );
 
     if (res.live && startTimerTooInput.checked && !practiceInput.checked) {
-      const local = await chrome.storage.local.get(LOCAL_DEFAULTS);
-      if (!local.timerRunning) await startTimer();
+      await startTimer();
     }
   } catch (e) {
     setVideoStatus("Erro: " + (e && e.message ? e.message : e), true);
@@ -632,6 +750,11 @@ async function load() {
   practiceInput.checked = !!prefs.livePractice;
   startTimerTooInput.checked = prefs.liveStartTimer !== false;
   await showSavedVideo();
+
+  const a = await chrome.storage.local.get({ liveAudio: AUDIO_DEFAULTS });
+  audioSettings = { ...AUDIO_DEFAULTS, ...(a.liveAudio || {}) };
+  paintAudio();
+  refreshAudioDevices();
 
   await panelLog("panel:open", { version: chrome.runtime.getManifest().version });
   await refreshLogs();

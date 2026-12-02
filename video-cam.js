@@ -1,7 +1,7 @@
-// TikTok Live Guard — Câmera virtual com vídeo em loop
+// TikTok Live Guard — Câmera virtual com vídeo em loop + mixer de áudio
 // Roda no "MAIN world" da página (antes do site carregar). Quando o TikTok pede
-// a câmera/microfone escolhidos como "Live Guard – …", entrega o vídeo em loop.
-// O vídeo chega em pedaços vindos do painel da extensão (via content.js).
+// a câmera/microfone "Live Guard – …", entrega o vídeo em loop e o áudio mixado
+// (som do vídeo + fonte secundária opcional, cada um com volume).
 (() => {
   "use strict";
   if (window.__tlgVideoCam) return;
@@ -16,9 +16,7 @@
   const VIDEO_LABEL = "Live Guard – Vídeo em loop";
   const AUDIO_LABEL = "Live Guard – Áudio do vídeo";
 
-  // Troca no protótipo (MediaDevices.prototype), não só em navigator.mediaDevices:
-  // a biblioteca de transmissão do TikTok pede a câmera de novo ao clicar em
-  // Iniciar e, se só a instância fosse trocada, ela pegaria a câmera real.
+  // Troca no protótipo (MediaDevices.prototype), não só na instância.
   const P = window.MediaDevices && MediaDevices.prototype;
   const nativeGUM = (P && P.getUserMedia) || md.getUserMedia;
   const nativeEnum = (P && P.enumerateDevices) || md.enumerateDevices;
@@ -27,19 +25,34 @@
 
   const state = {
     video: null,
-    videoTrack: null,
-    audioTrack: null,
-    audioCtx: null,
+    videoTrack: null, // trilha base (nunca é entregue direto ao TikTok)
+    audioTrack: null, // saída do mixer
     url: null,
     name: "",
-    muted: false,
+    fileId: "",
+    muted: false, // Chrome bloqueou o som (sem clique na página)
   };
+
+  // ---------- mixer de áudio ----------
+  const audio = {
+    ctx: null,
+    dest: null,
+    videoNode: null,
+    videoGain: null,
+    secStream: null,
+    secNode: null,
+    secGain: null,
+    secDeviceId: "",
+    settings: { videoMuted: false, videoVolume: 1, secDeviceId: "", secVolume: 1 },
+    secError: "",
+  };
+
   let canvasTimer = null;
-  /** @type {{ id: string, total: number, parts: ArrayBuffer[], received: number, name: string, mime: string } | null} */
   let upload = null;
-  /** @type {Blob|null} */
   let storedBlob = null;
   let storedName = "";
+  let storedId = "";
+  let expectNonce = "";
 
   const isArmed = () => !!(state.videoTrack && state.videoTrack.readyState === "live");
 
@@ -50,15 +63,39 @@
     post("TLG_CAM_STATUS", {
       armed: isArmed(),
       name: state.name || storedName,
+      fileId: storedId,
       hasVideo: !!storedBlob,
       muted: state.muted,
+      audioSuspended: !!(audio.ctx && audio.ctx.state !== "running"),
+      secError: audio.secError,
       ...extra,
     });
   }
 
-  // ---------- getUserMedia / enumerateDevices ----------
+  // ---------- trilhas entregues ao TikTok ----------
+  // O TikTok chama stop() nas trilhas da pré-visualização ao clicar em Iniciar.
+  // No Chrome, isso derruba a captura original do vídeo e a LIVE fica preta.
+  // Por isso cada trilha entregue tem um stop() que só desliga ela mesma.
+  function safeClone(base) {
+    const t = base.clone();
+    Object.defineProperty(t, "stop", {
+      configurable: true,
+      value() {
+        this.enabled = false;
+      },
+    });
+    return t;
+  }
+
+  async function ensureVideoTrack() {
+    if (state.videoTrack && state.videoTrack.readyState === "live") return state.videoTrack;
+    if (!state.video) return null;
+    state.videoTrack = await captureVideoTrack(state.video);
+    return state.videoTrack;
+  }
+
   // Pedido sem deviceId ou com o deviceId falso → entrega o vídeo.
-  // Pedido de outro aparelho (câmera real) → câmera real.
+  // Pedido de outro aparelho (câmera/microfone real) → aparelho real.
   function wantsFake(c, fakeId) {
     if (!c) return false;
     if (c === true) return true;
@@ -77,8 +114,11 @@
     if (!fakeV && !fakeA) return origGetUserMedia(constraints);
 
     const tracks = [];
-    if (fakeV) tracks.push(state.videoTrack.clone());
-    if (fakeA) tracks.push(state.audioTrack.clone());
+    if (fakeV) {
+      const base = await ensureVideoTrack();
+      if (base) tracks.push(safeClone(base));
+    }
+    if (fakeA) tracks.push(safeClone(state.audioTrack));
     const realV = !!constraints.video && !fakeV;
     const realA = !!constraints.audio && !fakeA;
     if (realV || realA) {
@@ -90,6 +130,7 @@
         real.getTracks().forEach((t) => tracks.push(t));
       } catch (_) {}
     }
+    if (audio.ctx && audio.ctx.state === "suspended") audio.ctx.resume().catch(() => {});
     post("TLG_CAM_USED", { video: fakeV, audio: fakeA });
     return new MediaStream(tracks);
   };
@@ -117,7 +158,6 @@
   ]) {
     if (P) {
       Object.defineProperty(P, name, { value: fn, writable: true, configurable: true });
-      // remove eventual cópia na instância para tudo cair no protótipo
       if (Object.prototype.hasOwnProperty.call(md, name)) delete md[name];
     } else {
       md[name] = fn;
@@ -168,6 +208,84 @@
     return canvas.captureStream(30).getVideoTracks()[0] || null;
   }
 
+  // ---------- áudio ----------
+  function applyGains() {
+    const s = audio.settings;
+    if (audio.videoGain) audio.videoGain.gain.value = s.videoMuted ? 0 : Math.max(0, Math.min(2, Number(s.videoVolume) || 0));
+    if (audio.secGain) audio.secGain.gain.value = Math.max(0, Math.min(2, Number(s.secVolume) || 0));
+  }
+
+  function stopSecondary() {
+    if (audio.secNode) {
+      try {
+        audio.secNode.disconnect();
+      } catch (_) {}
+    }
+    if (audio.secStream) audio.secStream.getTracks().forEach((t) => t.stop());
+    audio.secNode = audio.secStream = null;
+    audio.secDeviceId = "";
+  }
+
+  async function applySecondary() {
+    const want = audio.settings.secDeviceId || "";
+    if (!audio.ctx || want === audio.secDeviceId) return;
+    stopSecondary();
+    audio.secError = "";
+    if (!want) return;
+    try {
+      const s = await origGetUserMedia({
+        audio: {
+          deviceId: { exact: want },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      audio.secStream = s;
+      audio.secNode = audio.ctx.createMediaStreamSource(s);
+      audio.secNode.connect(audio.secGain);
+      audio.secDeviceId = want;
+    } catch (err) {
+      audio.secError = "Fonte secundária: " + (err && err.message ? err.message : err);
+    }
+  }
+
+  async function setupAudio(video) {
+    audio.ctx = new AudioContext();
+    audio.dest = audio.ctx.createMediaStreamDestination();
+    audio.videoGain = audio.ctx.createGain();
+    audio.secGain = audio.ctx.createGain();
+    audio.videoGain.connect(audio.dest);
+    audio.secGain.connect(audio.dest);
+    audio.videoNode = audio.ctx.createMediaElementSource(video);
+    audio.videoNode.connect(audio.videoGain);
+    applyGains();
+    if (audio.ctx.state === "suspended") await audio.ctx.resume().catch(() => {});
+    await applySecondary();
+    return audio.dest.stream.getAudioTracks()[0] || null;
+  }
+
+  function teardownAudio() {
+    stopSecondary();
+    if (audio.ctx) audio.ctx.close().catch(() => {});
+    audio.ctx = audio.dest = audio.videoNode = audio.videoGain = audio.secGain = null;
+  }
+
+  async function listAudioInputs() {
+    let list = await origEnumerate();
+    // sem permissão de microfone os nomes vêm vazios → pede uma vez
+    if (list.some((d) => d.kind === "audioinput" && !d.label)) {
+      try {
+        const s = await origGetUserMedia({ audio: true });
+        s.getTracks().forEach((t) => t.stop());
+        list = await origEnumerate();
+      } catch (_) {}
+    }
+    return list
+      .filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications")
+      .map((d) => ({ id: d.deviceId, label: d.label || "Entrada sem nome" }));
+  }
+
   // ---------- ligar / desligar ----------
   function disarm() {
     if (state.video) {
@@ -176,18 +294,18 @@
       state.video.remove();
     }
     if (state.url) URL.revokeObjectURL(state.url);
-    if (state.audioCtx) state.audioCtx.close().catch(() => {});
+    teardownAudio();
     if (canvasTimer) {
       clearInterval(canvasTimer);
       canvasTimer = null;
     }
-    Object.assign(state, { video: null, videoTrack: null, audioTrack: null, audioCtx: null, url: null, name: "", muted: false });
+    Object.assign(state, { video: null, videoTrack: null, audioTrack: null, url: null, name: "", fileId: "", muted: false });
     try {
       md.dispatchEvent(new Event("devicechange"));
     } catch (_) {}
   }
 
-  async function arm(blob, name) {
+  async function arm(blob, name, fileId) {
     disarm();
     const url = URL.createObjectURL(blob);
     const video = document.createElement("video");
@@ -195,7 +313,6 @@
     video.loop = true;
     video.playsInline = true;
     video.preload = "auto";
-    // fica na página (fora da tela) para o Chrome não pausar a decodificação
     Object.assign(video.style, {
       position: "fixed",
       left: "-10000px",
@@ -220,16 +337,9 @@
           );
       });
 
-      // Áudio: passa pelo WebAudio para ir só para a live, sem tocar no alto-falante
       let audioTrack = null;
-      let audioCtx = null;
       try {
-        audioCtx = new AudioContext();
-        const src = audioCtx.createMediaElementSource(video);
-        const dest = audioCtx.createMediaStreamDestination();
-        src.connect(dest);
-        audioTrack = dest.stream.getAudioTracks()[0] || null;
-        if (audioCtx.state === "suspended") await audioCtx.resume().catch(() => {});
+        audioTrack = await setupAudio(video);
       } catch (_) {
         audioTrack = null;
       }
@@ -238,7 +348,6 @@
       try {
         await video.play();
       } catch (_) {
-        // Chrome bloqueou tocar com som (página sem clique ainda) → toca sem som
         muted = true;
         video.muted = true;
         await video.play();
@@ -247,7 +356,7 @@
       const videoTrack = await captureVideoTrack(video);
       if (!videoTrack) throw new Error("Não foi possível capturar o vídeo (o Chrome não entregou a imagem).");
 
-      Object.assign(state, { video, videoTrack, audioTrack, audioCtx, url, name, muted });
+      Object.assign(state, { video, videoTrack, audioTrack, url, name, fileId, muted });
       video.addEventListener("pause", () => {
         if (state.video === video) video.play().catch(() => {});
       });
@@ -257,33 +366,69 @@
     } catch (err) {
       video.remove();
       URL.revokeObjectURL(url);
+      teardownAudio();
       throw err;
     }
   }
 
-  // ---------- comandos vindos do content.js ----------
+  // ---------- mensagens ----------
   window.addEventListener("message", async (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.__tlgToCam !== true) return;
     const msg = ev.data;
+    if (!msg) return;
+
+    // vídeo vindo direto do iframe da extensão (rápido, sem base64)
+    if (msg.__tlgLoader === true) {
+      if (!String(ev.origin).startsWith("chrome-extension://") || !expectNonce || msg.nonce !== expectNonce) return;
+      expectNonce = "";
+      if (msg.error || !(msg.file instanceof Blob)) {
+        post("TLG_CAM_LOADER", { ok: false, error: msg.error || "Arquivo não recebido." });
+        return;
+      }
+      storedBlob = msg.file;
+      storedName = msg.name || "video";
+      storedId = msg.fileId || "";
+      post("TLG_CAM_LOADER", { ok: true, fileId: storedId });
+      return;
+    }
+
+    if (ev.source !== window || msg.__tlgToCam !== true) return;
     try {
-      if (msg.type === "CHUNK") {
+      if (msg.type === "EXPECT_FILE") {
+        expectNonce = msg.nonce;
+        status({ reply: msg.reqId });
+      } else if (msg.type === "CHUNK") {
         if (!upload || upload.id !== msg.id) {
-          upload = { id: msg.id, total: msg.total, parts: new Array(msg.total), received: 0, name: msg.name, mime: msg.mime };
+          upload = { id: msg.id, total: msg.total, parts: new Array(msg.total), received: 0, name: msg.name, mime: msg.mime, fileId: msg.fileId };
         }
         if (!upload.parts[msg.index]) upload.received++;
         upload.parts[msg.index] = msg.buf;
         if (upload.received === upload.total) {
           storedBlob = new Blob(upload.parts, { type: upload.mime || "video/mp4" });
           storedName = upload.name;
+          storedId = upload.fileId || "";
           upload = null;
           status({ reply: msg.reqId, uploaded: true });
         } else {
           post("TLG_CAM_ACK", { reply: msg.reqId, index: msg.index });
         }
       } else if (msg.type === "ARM") {
+        if (msg.audio) audio.settings = { ...audio.settings, ...msg.audio };
         if (!storedBlob) return status({ reply: msg.reqId, error: "Nenhum vídeo enviado para a página." });
-        if (!isArmed() || state.name !== storedName) await arm(storedBlob, storedName);
+        if (!isArmed() || state.fileId !== storedId) await arm(storedBlob, storedName, storedId);
+        else {
+          applyGains();
+          await applySecondary();
+        }
         status({ reply: msg.reqId });
+      } else if (msg.type === "SET_AUDIO") {
+        audio.settings = { ...audio.settings, ...(msg.audio || {}) };
+        applyGains();
+        await applySecondary();
+        if (audio.ctx && audio.ctx.state === "suspended") await audio.ctx.resume().catch(() => {});
+        status({ reply: msg.reqId });
+      } else if (msg.type === "LIST_AUDIO") {
+        const devices = await listAudioInputs();
+        status({ reply: msg.reqId, devices });
       } else if (msg.type === "DISARM") {
         disarm();
         status({ reply: msg.reqId });

@@ -147,8 +147,24 @@
     return Boolean(document.querySelector(".arco-icon-im_close_chat"));
   }
 
+  // Bolinha de violação = bolinha vermelha em cima do ícone de alerta (triângulo).
+  // O TikTok também põe bolinhas vermelhas de "novidade" nos botões de oferta
+  // (Oferta em grupo, Corte de preço, Cupom…) e na setinha "mais" — essas são
+  // ignoradas, senão qualquer LIVE era encerrada logo que começava.
+  const WARNING_ICON_RE = /warn|exclam|alert|triangle|risk|violat|caution|attention/i;
   function hasViolationBadge() {
-    return Boolean(document.querySelector(".m4b-badge .m4b-badge-dot"));
+    for (const dot of document.querySelectorAll(".m4b-badge .m4b-badge-dot")) {
+      const badge = dot.closest(".m4b-badge");
+      if (!badge) continue;
+      if (badge.closest("button, .arco-btn")) continue;
+      if ((badge.innerText || "").trim()) continue;
+      const icons = [...badge.querySelectorAll("svg, [class*='icon']")].map(
+        (el) => String(el.getAttribute("class") || "") + " " + String(el.getAttribute("data-icon") || "")
+      );
+      if (icons.some((c) => /arco-icon-down|arco-icon-up|arco-icon-more/.test(c))) continue;
+      if (icons.some((c) => WARNING_ICON_RE.test(c))) return true;
+    }
+    return false;
   }
 
   function hasViolationAlert() {
@@ -875,23 +891,59 @@
     return true;
   }
 
-  async function startLiveFlow({ title, practice }) {
+  // Carrega o vídeo salvo no painel direto para a página (iframe da extensão).
+  function loadVideoViaIframe() {
+    return new Promise((resolve) => {
+      const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      let iframe = null;
+      const finish = (res) => {
+        window.removeEventListener("message", onMsg);
+        clearTimeout(timer);
+        if (iframe) iframe.remove();
+        resolve(res);
+      };
+      const onMsg = (ev) => {
+        if (ev.source !== window || !ev.data || ev.data.__tlgFromCam !== true || ev.data.type !== "TLG_CAM_LOADER") return;
+        finish(ev.data.ok ? { ok: true, fileId: ev.data.fileId } : { ok: false, error: ev.data.error });
+      };
+      const timer = setTimeout(() => finish({ ok: false, error: "timeout" }), 20000);
+      window.addEventListener("message", onMsg);
+      camRequest({ type: "EXPECT_FILE", nonce }, [], 3000).then(
+        () => {
+          iframe = document.createElement("iframe");
+          iframe.src = chrome.runtime.getURL("loader.html") + "#" + nonce;
+          iframe.style.cssText = "position:fixed;width:1px;height:1px;left:-100px;top:-100px;border:0;opacity:0";
+          document.documentElement.appendChild(iframe);
+        },
+        (e) => finish({ ok: false, error: String(e && e.message ? e.message : e) })
+      );
+    });
+  }
+
+  async function startLiveFlow({ title, practice, audio }) {
     const step = (s, extra) => debugLog("live:" + s, extra);
     if (isLiveRunning()) return { ok: false, error: "Já existe uma LIVE no ar." };
 
     // 1) liga a câmera virtual com o vídeo enviado
     step("arm");
-    const st = await camRequest({ type: "ARM" }, [], 30000);
+    const st = await camRequest({ type: "ARM", audio }, [], 30000);
     if (st.error) return { ok: false, error: st.error };
     if (!st.armed) return { ok: false, error: "A câmera virtual não ligou." };
 
-    // fecha o resumo de uma LIVE anterior ("Parabéns por concluir…"), se estiver aberto
-    const summary = [...document.querySelectorAll(".arco-modal")].find(
-      (m) => visible(m) && /parab[ée]ns|concluir outra live/i.test(textOf(m))
-    );
-    if (summary) {
-      clickOnce(summary.querySelector(".arco-modal-close-icon"));
-      await sleep(800);
+    // fecha janelas que atrapalham: resumo da LIVE anterior ("Parabéns…") e
+    // avisos promocionais do TikTok ("Aumente as vendas…" → Entendi)
+    for (let i = 0; i < 3; i++) {
+      const blocker = [...document.querySelectorAll(".arco-modal")].find(
+        (m) => visible(m) && !/fonte de v[ií]deo|finalizar live/i.test(textOf(m))
+      );
+      if (!blocker) break;
+      const btn =
+        [...blocker.querySelectorAll("button")].find((b) => visible(b) && /^(entendi|ok|got it|fechar|agora n[ãa]o)$/i.test(textOf(b))) ||
+        blocker.querySelector(".arco-modal-close-icon");
+      if (!btn) break;
+      step("close-popup", { text: textOf(blocker).slice(0, 40) });
+      clickOnce(btn);
+      await sleep(900);
     }
 
     // 2) abre "Configurações de áudio e vídeo" (Iniciar LIVE ou Prática)
@@ -1014,11 +1066,30 @@
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       camRequest(
-        { type: "CHUNK", id: msg.id, index: msg.index, total: msg.total, name: msg.name, mime: msg.mime, buf: bytes.buffer },
+        { type: "CHUNK", id: msg.id, index: msg.index, total: msg.total, name: msg.name, mime: msg.mime, fileId: msg.fileId, buf: bytes.buffer },
         [bytes.buffer],
         20000
       ).then(
         (r) => sendResponse({ ok: !r.error, error: r.error, uploaded: !!r.uploaded }),
+        (e) => sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
+      );
+      return true;
+    }
+    if (msg.type === "TLG_LOAD_VIDEO") {
+      const t0 = Date.now();
+      loadVideoViaIframe().then((r) => {
+        debugLog("video:iframe-load", { ok: r.ok, ms: Date.now() - t0, error: r.error });
+        sendResponse(r);
+      });
+      return true;
+    }
+    if (msg.type === "TLG_SET_AUDIO" || msg.type === "TLG_LIST_AUDIO") {
+      camRequest(
+        msg.type === "TLG_SET_AUDIO" ? { type: "SET_AUDIO", audio: msg.audio } : { type: "LIST_AUDIO" },
+        [],
+        10000
+      ).then(
+        (r) => sendResponse({ ok: !r.error, ...r }),
         (e) => sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
       );
       return true;

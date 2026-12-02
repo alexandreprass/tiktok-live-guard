@@ -422,3 +422,36 @@ footer .muted {
 .status.err {
   color: #ff8aa0;
 }
+
+/* ---------- áudio ---------- */
+.field select {
+  background: #0f0f12;
+  border: 1px solid #33333d;
+  border-radius: 8px;
+  color: #fff;
+  padding: 8px 10px;
+  font-size: 13px;
+  width: 100%;
+}
+
+.field.range span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.field.range b {
+  color: #25f4ee;
+}
+
+.field input[type="range"] {
+  padding: 0;
+  border: none;
+  background: transparent;
+  accent-color: #fe2c55;
+}
+
+.btn-mini {
+  width: auto;
+  padding: 4px 10px;
+  font-size: 14px;
+}

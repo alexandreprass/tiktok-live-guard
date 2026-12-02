@@ -45,7 +45,8 @@ Não precisa deixar um popup flutuante: o side panel fica fixo enquanto você us
 | `content.js` | Detecção + cliques na página |
 | `background.js` | Abre side panel no clique do ícone |
 | `manifest.json` | MV3 + permissão `sidePanel` |
-| `video-cam.js` | Câmera virtual com o vídeo em loop (roda no contexto da página) |
+| `video-cam.js` | Câmera virtual com o vídeo em loop + mixer de áudio (roda no contexto da página) |
+| `loader.html` / `.js` | Entrega o vídeo salvo direto para a aba (carregamento rápido) |
 
 ## Live com Vídeo (aba 🎬 Live)
 
@@ -65,3 +66,10 @@ Observações:
 - **Modo Prática** usa a opção “Prática” do TikTok (ensaio que não fica público).
 - O título só é preenchido se o TikTok mostrar um campo de título no caminho de início.
 - A LIVE pode levar até ~30 s para aparecer como iniciada.
+
+### Áudio (aba 🎬 Live)
+- **Som do vídeo**: liga/desliga e volume (0–200%). Vale na hora, com a LIVE no ar.
+- **Fonte de áudio secundária**: qualquer entrada de áudio do PC (microfone Realtek,
+  *Mixagem estéreo / Stereo Mix*, *CABLE Output* do VB-Audio…), com volume próprio.
+  Para mandar o som do PC (ex.: música no Media Player), use Mixagem estéreo ou um cabo virtual:
+  o Chrome não captura alto-falantes diretamente, só entradas.

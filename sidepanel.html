@@ -53,6 +53,41 @@
         <p id="videoStatus" class="status" style="margin-top:10px">Escolha o vídeo, deixe o Console de LIVE aberto e aperte COMEÇAR.</p>
       </section>
 
+      <!-- ÁUDIO -->
+      <section class="card">
+        <div class="row">
+          <span class="label">Som do vídeo</span>
+          <button id="videoSoundToggle" class="toggle on" type="button" aria-pressed="true">
+            <span class="knob"></span>
+            <span class="toggle-text">LIGADO</span>
+          </button>
+        </div>
+        <label class="field range">
+          <span>Volume do vídeo <b id="videoVolumeLabel">100%</b></span>
+          <input id="videoVolume" type="range" min="0" max="200" step="5" value="100" />
+        </label>
+
+        <div class="row" style="margin-top:6px">
+          <span class="label">Fonte de áudio secundária</span>
+          <button id="refreshAudio" class="btn btn-mini" type="button" title="Atualizar lista">⟳</button>
+        </div>
+        <label class="field">
+          <span>De onde vem o som</span>
+          <select id="secSource">
+            <option value="">Nenhuma</option>
+          </select>
+        </label>
+        <label class="field range">
+          <span>Volume da fonte secundária <b id="secVolumeLabel">100%</b></span>
+          <input id="secVolume" type="range" min="0" max="200" step="5" value="100" />
+        </label>
+        <p id="audioStatus" class="hint">
+          Para usar o som do PC (ex.: música no Media Player), escolha <b>Mixagem estéreo / Stereo Mix</b>
+          ou um cabo virtual (ex.: <b>CABLE Output</b> do VB-Audio). Alto-falantes não aparecem aqui:
+          o Chrome só captura <b>entradas</b>. Ajustes valem na hora, mesmo com a LIVE no ar.
+        </p>
+      </section>
+
       <!-- TIMER -->
       <section class="card timer-card">
         <div class="row">
