@@ -1,9 +1,13 @@
 {
   "manifest_version": 3,
   "name": "TikTok Live Guard",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Inicia a LIVE com um vídeo em loop (câmera virtual) e encerra por violação ou timer. Bolhas com cronômetro, espectadores e vendas.",
-  "permissions": ["storage", "sidePanel", "tabs"],
+  "permissions": [
+    "storage",
+    "sidePanel",
+    "tabs"
+  ],
   "host_permissions": [
     "https://shop.tiktok.com/*"
   ],
@@ -32,22 +36,22 @@
         "https://shop.tiktok.com/streamer/*",
         "https://shop.tiktok.com/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     },
     {
-      "matches": ["https://shop.tiktok.com/*"],
-      "js": ["video-cam.js"],
+      "matches": [
+        "https://shop.tiktok.com/*"
+      ],
+      "js": [
+        "video-cam.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": false
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["loader.html", "loader.js"],
-      "matches": ["https://shop.tiktok.com/*"]
     }
   ]
 }

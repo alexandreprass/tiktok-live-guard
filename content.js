@@ -891,35 +891,6 @@
     return true;
   }
 
-  // Carrega o vídeo salvo no painel direto para a página (iframe da extensão).
-  function loadVideoViaIframe() {
-    return new Promise((resolve) => {
-      const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      let iframe = null;
-      const finish = (res) => {
-        window.removeEventListener("message", onMsg);
-        clearTimeout(timer);
-        if (iframe) iframe.remove();
-        resolve(res);
-      };
-      const onMsg = (ev) => {
-        if (ev.source !== window || !ev.data || ev.data.__tlgFromCam !== true || ev.data.type !== "TLG_CAM_LOADER") return;
-        finish(ev.data.ok ? { ok: true, fileId: ev.data.fileId } : { ok: false, error: ev.data.error });
-      };
-      const timer = setTimeout(() => finish({ ok: false, error: "timeout" }), 20000);
-      window.addEventListener("message", onMsg);
-      camRequest({ type: "EXPECT_FILE", nonce }, [], 3000).then(
-        () => {
-          iframe = document.createElement("iframe");
-          iframe.src = chrome.runtime.getURL("loader.html") + "#" + nonce;
-          iframe.style.cssText = "position:fixed;width:1px;height:1px;left:-100px;top:-100px;border:0;opacity:0";
-          document.documentElement.appendChild(iframe);
-        },
-        (e) => finish({ ok: false, error: String(e && e.message ? e.message : e) })
-      );
-    });
-  }
-
   async function startLiveFlow({ title, practice, audio }) {
     const step = (s, extra) => debugLog("live:" + s, extra);
     if (isLiveRunning()) return { ok: false, error: "Já existe uma LIVE no ar." };
@@ -1062,25 +1033,26 @@
       return true;
     }
     if (msg.type === "TLG_VIDEO_CHUNK") {
-      const bin = atob(msg.b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      camRequest(
-        { type: "CHUNK", id: msg.id, index: msg.index, total: msg.total, name: msg.name, mime: msg.mime, fileId: msg.fileId, buf: bytes.buffer },
-        [bytes.buffer],
-        20000
-      ).then(
+      // decodificação nativa do base64 (Uint8Array.fromBase64 é ~20x mais rápido)
+      Promise.resolve()
+        .then(() => {
+          if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(msg.b64).buffer;
+          const bin = atob(msg.b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return bytes.buffer;
+        })
+        .then((buf) =>
+          camRequest(
+            { type: "CHUNK", id: msg.id, index: msg.index, total: msg.total, name: msg.name, mime: msg.mime, fileId: msg.fileId, buf },
+            [buf],
+            30000
+          )
+        )
+        .then(
         (r) => sendResponse({ ok: !r.error, error: r.error, uploaded: !!r.uploaded }),
         (e) => sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
       );
-      return true;
-    }
-    if (msg.type === "TLG_LOAD_VIDEO") {
-      const t0 = Date.now();
-      loadVideoViaIframe().then((r) => {
-        debugLog("video:iframe-load", { ok: r.ok, ms: Date.now() - t0, error: r.error });
-        sendResponse(r);
-      });
       return true;
     }
     if (msg.type === "TLG_SET_AUDIO" || msg.type === "TLG_LIST_AUDIO") {

@@ -46,7 +46,6 @@ Não precisa deixar um popup flutuante: o side panel fica fixo enquanto você us
 | `background.js` | Abre side panel no clique do ícone |
 | `manifest.json` | MV3 + permissão `sidePanel` |
 | `video-cam.js` | Câmera virtual com o vídeo em loop + mixer de áudio (roda no contexto da página) |
-| `loader.html` / `.js` | Entrega o vídeo salvo direto para a aba (carregamento rápido) |
 
 ## Live com Vídeo (aba 🎬 Live)
 
@@ -66,6 +65,8 @@ Observações:
 - **Modo Prática** usa a opção “Prática” do TikTok (ensaio que não fica público).
 - O título só é preenchido se o TikTok mostrar um campo de título no caminho de início.
 - A LIVE pode levar até ~30 s para aparecer como iniciada.
+- O vídeo é enviado para a aba **só na primeira vez**: depois ele fica guardado na própria aba
+  (mesmo após F5) e o COMEÇAR é imediato. Trocar de vídeo envia de novo uma vez.
 
 ### Áudio (aba 🎬 Live)
 - **Som do vídeo**: liga/desliga e volume (0–200%). Vale na hora, com a LIVE no ar.

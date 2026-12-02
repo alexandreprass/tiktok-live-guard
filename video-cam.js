@@ -52,7 +52,52 @@
   let storedBlob = null;
   let storedName = "";
   let storedId = "";
-  let expectNonce = "";
+
+  // ---------- vídeo guardado na própria aba (IndexedDB do site) ----------
+  // Depois do primeiro envio o vídeo fica salvo aqui: nos próximos COMEÇAR
+  // (mesmo após F5) ele carrega na hora, sem enviar de novo.
+  function pageDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open("tlg-live-guard-video", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("files");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function pageDbGet() {
+    const db = await pageDb();
+    try {
+      return await new Promise((resolve, reject) => {
+        const req = db.transaction("files").objectStore("files").get("current");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+  async function pageDbPut(value) {
+    const db = await pageDb();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").put(value, "current");
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+  const restored = pageDbGet()
+    .then((v) => {
+      if (v && v.blob && !storedBlob) {
+        storedBlob = v.blob;
+        storedName = v.name || "video";
+        storedId = v.fileId || "";
+      }
+    })
+    .catch(() => {});
 
   const isArmed = () => !!(state.videoTrack && state.videoTrack.readyState === "live");
 
@@ -374,29 +419,10 @@
   // ---------- mensagens ----------
   window.addEventListener("message", async (ev) => {
     const msg = ev.data;
-    if (!msg) return;
-
-    // vídeo vindo direto do iframe da extensão (rápido, sem base64)
-    if (msg.__tlgLoader === true) {
-      if (!String(ev.origin).startsWith("chrome-extension://") || !expectNonce || msg.nonce !== expectNonce) return;
-      expectNonce = "";
-      if (msg.error || !(msg.file instanceof Blob)) {
-        post("TLG_CAM_LOADER", { ok: false, error: msg.error || "Arquivo não recebido." });
-        return;
-      }
-      storedBlob = msg.file;
-      storedName = msg.name || "video";
-      storedId = msg.fileId || "";
-      post("TLG_CAM_LOADER", { ok: true, fileId: storedId });
-      return;
-    }
-
-    if (ev.source !== window || msg.__tlgToCam !== true) return;
+    if (!msg || ev.source !== window || msg.__tlgToCam !== true) return;
     try {
-      if (msg.type === "EXPECT_FILE") {
-        expectNonce = msg.nonce;
-        status({ reply: msg.reqId });
-      } else if (msg.type === "CHUNK") {
+      await restored;
+      if (msg.type === "CHUNK") {
         if (!upload || upload.id !== msg.id) {
           upload = { id: msg.id, total: msg.total, parts: new Array(msg.total), received: 0, name: msg.name, mime: msg.mime, fileId: msg.fileId };
         }
@@ -408,6 +434,8 @@
           storedId = upload.fileId || "";
           upload = null;
           status({ reply: msg.reqId, uploaded: true });
+          // guarda na aba para não precisar enviar de novo (em segundo plano)
+          pageDbPut({ blob: storedBlob, name: storedName, fileId: storedId, savedAt: Date.now() }).catch(() => {});
         } else {
           post("TLG_CAM_ACK", { reply: msg.reqId, index: msg.index });
         }

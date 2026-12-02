@@ -225,7 +225,7 @@ const startTimerTooInput = document.getElementById("startTimerToo");
 const startLiveBtn = document.getElementById("startLive");
 const videoStatusEl = document.getElementById("videoStatus");
 
-const CHUNK_BYTES = 8 * 1024 * 1024;
+const CHUNK_BYTES = 16 * 1024 * 1024;
 
 function setVideoStatus(text, isError) {
   videoStatusEl.textContent = text;
@@ -424,9 +424,17 @@ async function uploadVideo(tabId, saved) {
   const file = saved.file;
   const total = Math.max(1, Math.ceil(file.size / CHUNK_BYTES));
   const uploadId = saved.id + "|" + Date.now();
+  const totalMb = (file.size / 1024 / 1024).toFixed(0);
+  const t0 = Date.now();
+  const read = (i) => blobToBase64(file.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+  let next = read(0);
   for (let i = 0; i < total; i++) {
-    setVideoStatus(`Enviando vídeo para a aba… ${Math.round((i / total) * 100)}%`);
-    const b64 = await blobToBase64(file.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+    const doneMb = ((i * CHUNK_BYTES) / 1024 / 1024).toFixed(0);
+    setVideoStatus(
+      `Enviando vídeo para a aba (só na 1ª vez)… ${Math.round((i / total) * 100)}% · ${doneMb}/${totalMb} MB`
+    );
+    const b64 = await next;
+    if (i + 1 < total) next = read(i + 1); // lê o próximo enquanto este é enviado
     const res = await chrome.tabs.sendMessage(tabId, {
       type: "TLG_VIDEO_CHUNK",
       id: uploadId,
@@ -439,6 +447,7 @@ async function uploadVideo(tabId, saved) {
     });
     if (!res || !res.ok) throw new Error((res && res.error) || "A aba não recebeu o vídeo.");
   }
+  await panelLog("video:upload", { mb: Number(totalMb), chunks: total, seconds: Math.round((Date.now() - t0) / 100) / 10 });
 }
 
 startLiveBtn.addEventListener("click", async () => {
@@ -461,18 +470,11 @@ startLiveBtn.addEventListener("click", async () => {
       return setVideoStatus("A aba do TikTok não respondeu. Dê F5 nela (depois de recarregar a extensão) e tente de novo.", true);
     }
 
-    if (!(st.hasVideo && st.fileId === saved.id)) {
-      // caminho rápido: a aba lê o arquivo direto da extensão
-      setVideoStatus("Carregando o vídeo na aba…");
-      const t0 = Date.now();
-      let fast = null;
-      try {
-        fast = await chrome.tabs.sendMessage(tab.id, { type: "TLG_LOAD_VIDEO" });
-      } catch {
-        fast = null;
-      }
-      await panelLog("video:load", { fast: !!(fast && fast.ok), ms: Date.now() - t0, error: fast && fast.error });
-      if (!fast || !fast.ok) await uploadVideo(tab.id, saved); // plano B: em pedaços
+    // A aba guarda o vídeo depois do 1º envio: se já tem este, não envia de novo
+    if (st.hasVideo && st.fileId === saved.id) {
+      await panelLog("video:already-in-tab", { name: saved.file.name });
+    } else {
+      await uploadVideo(tab.id, saved);
     }
 
     // timer: um timer antigo já vencido encerraria a LIVE nova na hora
