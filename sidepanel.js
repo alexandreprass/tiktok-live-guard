@@ -1005,7 +1005,7 @@ async function load() {
   if (local.timerRunning) startLocalTick();
 
   const prefs = await chrome.storage.local.get({ panelTab: "live", liveTitle: "", livePractice: false, liveStartTimer: true });
-  showTab(prefs.panelTab === "guard" ? "guard" : "live");
+  showTab(["guard", "reply"].includes(prefs.panelTab) ? prefs.panelTab : "live");
   liveTitleInput.value = prefs.liveTitle || "";
   practiceInput.checked = !!prefs.livePractice;
   startTimerTooInput.checked = prefs.liveStartTimer !== false;

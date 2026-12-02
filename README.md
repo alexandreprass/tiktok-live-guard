@@ -76,7 +76,7 @@ Observações:
   (se o botão não aparecer, desfixa e fixa).
 - Funciona também em LIVE iniciada sem o COMEÇAR. Com duas cópias da extensão ligadas, só uma fixa.
 
-### 🤖 AUTO-RESPOSTA (aba 🎬 Live)
+### 🤖 AUTO-RESPOSTA (aba própria 🤖 Auto-resposta)
 - **ATIVAR** on/off, **Descrição do produto** (vai para a IA) e **API KEY do Grok** (xAI).
 - Com a LIVE no ar, lê os comentários **novos** do chat, manda as perguntas ao Grok e responde no
   chat assim: `@nome "pergunta" resposta` (cortado no limite do chat, padrão 100 letras).

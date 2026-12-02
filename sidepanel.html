@@ -18,6 +18,7 @@
 
     <nav class="tabs" role="tablist">
       <button type="button" class="tab active" role="tab" data-tab="live" aria-selected="true">🎬 Live</button>
+      <button type="button" class="tab" role="tab" data-tab="reply" aria-selected="false">🤖 Auto-resposta</button>
       <button type="button" class="tab" role="tab" data-tab="guard" aria-selected="false">🛡 Live Guard</button>
     </nav>
 
@@ -82,57 +83,6 @@
         <p id="pinStatus" class="hint">
           Com a LIVE no ar, fixa o produto escolhido (ordem da lista “Comprar agora”) e renova no intervalo.
           Funciona também em LIVE iniciada sem o COMEÇAR.
-        </p>
-      </section>
-
-      <!-- AUTO-RESPOSTA -->
-      <section class="card">
-        <div class="row">
-          <span class="label">🤖 AUTO-RESPOSTA</span>
-          <button id="arToggle" class="toggle off" type="button" aria-pressed="false">
-            <span class="knob"></span>
-            <span class="toggle-text">DESLIGADO</span>
-          </button>
-        </div>
-        <label class="field" style="margin-top:10px">
-          <span>Descrição do produto (vai para a IA)</span>
-          <textarea id="arDescription" rows="5" placeholder="Ex: Pendrive 16GB com 4500 músicas (sertanejo, forró, pagode…), toca no carro e no som, frete grátis, chega em 3 a 7 dias…"></textarea>
-        </label>
-        <label class="field">
-          <span>API KEY do Grok (xAI)</span>
-          <input id="arApiKey" type="password" placeholder="xai-…" autocomplete="off" spellcheck="false" />
-        </label>
-        <div class="pin-grid">
-          <label class="field">
-            <span>Responder</span>
-            <select id="arMode">
-              <option value="questions">Só perguntas</option>
-              <option value="all">Todos os comentários</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Intervalo mín. (seg.)</span>
-            <input id="arGap" type="number" min="3" max="120" step="1" value="8" />
-          </label>
-        </div>
-        <div class="pin-grid">
-          <label class="field">
-            <span>Modelo (vazio = automático)</span>
-            <input id="arModel" type="text" placeholder="automático" spellcheck="false" />
-          </label>
-          <label class="field">
-            <span>Limite do chat (letras)</span>
-            <input id="arMaxChars" type="number" min="60" max="300" step="5" value="100" />
-          </label>
-        </div>
-        <label class="field">
-          <span>Testar com uma pergunta</span>
-          <input id="arTestQ" type="text" placeholder="Ex: quantas músicas vem?" />
-        </label>
-        <button id="arTest" class="btn" type="button">🧪 Testar resposta</button>
-        <p id="arStatus" class="hint" style="margin-top:8px">
-          Com a LIVE no ar, responde no chat as perguntas novas: <b>@nome "pergunta" resposta</b>.
-          Ofensas são ignoradas. A chave fica só neste Chrome.
         </p>
       </section>
 
@@ -209,7 +159,61 @@
       </section>
     </div>
 
-    <!-- ================= ABA 2: LIVE GUARD ================= -->
+    <!-- ================= ABA 2: AUTO-RESPOSTA ================= -->
+    <div class="tab-panel" id="tab-reply" role="tabpanel">
+      <!-- AUTO-RESPOSTA -->
+      <section class="card">
+        <div class="row">
+          <span class="label">🤖 AUTO-RESPOSTA</span>
+          <button id="arToggle" class="toggle off" type="button" aria-pressed="false">
+            <span class="knob"></span>
+            <span class="toggle-text">DESLIGADO</span>
+          </button>
+        </div>
+        <label class="field" style="margin-top:10px">
+          <span>Descrição do produto (vai para a IA)</span>
+          <textarea id="arDescription" rows="5" placeholder="Ex: Pendrive 16GB com 4500 músicas (sertanejo, forró, pagode…), toca no carro e no som, frete grátis, chega em 3 a 7 dias…"></textarea>
+        </label>
+        <label class="field">
+          <span>API KEY do Grok (xAI)</span>
+          <input id="arApiKey" type="password" placeholder="xai-…" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="pin-grid">
+          <label class="field">
+            <span>Responder</span>
+            <select id="arMode">
+              <option value="questions">Só perguntas</option>
+              <option value="all">Todos os comentários</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Intervalo mín. (seg.)</span>
+            <input id="arGap" type="number" min="3" max="120" step="1" value="8" />
+          </label>
+        </div>
+        <div class="pin-grid">
+          <label class="field">
+            <span>Modelo (vazio = automático)</span>
+            <input id="arModel" type="text" placeholder="automático" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>Limite do chat (letras)</span>
+            <input id="arMaxChars" type="number" min="60" max="300" step="5" value="100" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Testar com uma pergunta</span>
+          <input id="arTestQ" type="text" placeholder="Ex: quantas músicas vem?" />
+        </label>
+        <button id="arTest" class="btn" type="button">🧪 Testar resposta</button>
+        <p id="arStatus" class="hint" style="margin-top:8px">
+          Com a LIVE no ar, responde no chat as perguntas novas: <b>@nome "pergunta" resposta</b>.
+          Ofensas são ignoradas. A chave fica só neste Chrome.
+        </p>
+      </section>
+    </div>
+
+    <!-- ================= ABA 3: LIVE GUARD ================= -->
     <div class="tab-panel" id="tab-guard" role="tabpanel">
       <!-- PROTEÇÃO VIOLAÇÃO -->
       <section class="card">

@@ -342,7 +342,7 @@ footer .muted {
 /* ---------- abas ---------- */
 .tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   background: #1a1a20;
   border: 1px solid #2a2a33;
@@ -354,10 +354,11 @@ footer .muted {
 .tab {
   border: none;
   border-radius: 9px;
-  padding: 9px 8px;
+  padding: 9px 4px;
   background: transparent;
   color: #9a9aa5;
-  font-size: 13px;
+  font-size: 12px;
+  white-space: nowrap;
   font-weight: 700;
   cursor: pointer;
 }
@@ -497,4 +498,11 @@ footer .muted {
 .field select:focus {
   outline: 1px solid #25f4ee;
   border-color: #25f4ee;
+}
+
+@media (max-width: 360px) {
+  .tab {
+    font-size: 11px;
+    padding: 9px 2px;
+  }
 }
