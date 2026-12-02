@@ -167,7 +167,9 @@ hoursEl.addEventListener("click", async (e) => {
   }
 });
 
-timerStartBtn.addEventListener("click", async () => {
+timerStartBtn.addEventListener("click", () => startTimer());
+
+async function startTimer() {
   const hours = selectedHours;
   const endAt = Date.now() + hours * 3600 * 1000;
   await chrome.storage.local.set({
@@ -182,7 +184,7 @@ timerStartBtn.addEventListener("click", async () => {
   setStatus(`Timer de ${hours}h em andamento.`);
   await refreshTimerFromStorage();
   startLocalTick();
-});
+}
 
 timerStopBtn.addEventListener("click", async () => {
   const data = await chrome.storage.local.get(LOCAL_DEFAULTS);
@@ -200,29 +202,201 @@ timerStopBtn.addEventListener("click", async () => {
   await refreshTimerFromStorage();
 });
 
-const startVideoLiveBtn = document.getElementById("startVideoLive");
+// ================= ABAS =================
+const tabButtons = document.querySelectorAll(".tab");
+function showTab(name) {
+  tabButtons.forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+  chrome.storage.local.set({ panelTab: name }).catch(() => {});
+}
+tabButtons.forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// ================= LIVE COM VÍDEO =================
+const videoFileInput = document.getElementById("videoFile");
+const videoSavedEl = document.getElementById("videoSaved");
+const videoBadgeEl = document.getElementById("videoBadge");
+const liveTitleInput = document.getElementById("liveTitle");
+const practiceInput = document.getElementById("practiceMode");
+const startTimerTooInput = document.getElementById("startTimerToo");
+const startLiveBtn = document.getElementById("startLive");
 const videoStatusEl = document.getElementById("videoStatus");
 
-if (startVideoLiveBtn) {
-  startVideoLiveBtn.addEventListener("click", async () => {
-    if (videoStatusEl) videoStatusEl.textContent = "Abrindo seletor na aba do TikTok…";
-    const results = await sendToTikTokTabs({ type: "TLG_START_VIDEO_LIVE" });
-    const ok = results.filter((r) => r.res && r.res.ok);
+const CHUNK_BYTES = 4 * 1024 * 1024;
 
-    if (!results.length) {
-      if (videoStatusEl) videoStatusEl.textContent = "Nenhuma aba do TikTok Shop aberta. Abra o dashboard e tente de novo.";
-      setStatus("Abra o dashboard do TikTok Shop.");
-    } else if (!ok.length) {
-      if (videoStatusEl) videoStatusEl.textContent = "A aba não respondeu. Recarregue a página do TikTok Shop (F5) e tente de novo.";
-      setStatus("Recarregue a aba do TikTok Shop.");
-    } else {
-      if (videoStatusEl)
-        videoStatusEl.textContent =
-          "Painel aberto na aba do TikTok (canto inferior direito). Escolha o vídeo lá e inicie a LIVE com a câmera “Live Guard – Vídeo em loop”.";
-      setStatus("Seletor de vídeo aberto na aba.");
-    }
+function setVideoStatus(text, isError) {
+  videoStatusEl.textContent = text;
+  videoStatusEl.classList.toggle("err", !!isError);
+}
+
+// O vídeo fica salvo no IndexedDB da extensão para não precisar escolher de novo
+function idb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("tlg-video", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("files");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
   });
 }
+async function idbPut(key, value) {
+  const db = await idb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction("files", "readwrite");
+    tx.objectStore("files").put(value, key);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+async function idbGet(key) {
+  const db = await idb();
+  const value = await new Promise((resolve, reject) => {
+    const req = db.transaction("files").objectStore("files").get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  db.close();
+  return value;
+}
+
+function formatSize(bytes) {
+  return bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + " MB" : Math.round(bytes / 1024) + " KB";
+}
+
+async function showSavedVideo() {
+  let saved = null;
+  try {
+    saved = await idbGet("current");
+  } catch {
+    /* ignore */
+  }
+  if (saved && saved.file) {
+    videoSavedEl.textContent = `Salvo: ${saved.file.name} (${formatSize(saved.file.size)})`;
+    videoBadgeEl.textContent = "vídeo pronto";
+    videoBadgeEl.className = "badge ok";
+  } else {
+    videoSavedEl.textContent = "Nenhum vídeo salvo.";
+    videoBadgeEl.textContent = "sem vídeo";
+    videoBadgeEl.className = "badge";
+  }
+  return saved;
+}
+
+videoFileInput.addEventListener("change", async () => {
+  const file = videoFileInput.files && videoFileInput.files[0];
+  if (!file) return;
+  try {
+    await idbPut("current", { file, id: `${file.name}|${file.size}|${file.lastModified}` });
+    await showSavedVideo();
+    setVideoStatus("Vídeo salvo. Aperte COMEÇAR quando quiser.");
+  } catch (e) {
+    setVideoStatus("Não consegui salvar o vídeo: " + (e && e.message ? e.message : e), true);
+  }
+  videoFileInput.value = "";
+});
+
+liveTitleInput.addEventListener("input", () => chrome.storage.local.set({ liveTitle: liveTitleInput.value }));
+practiceInput.addEventListener("change", () => chrome.storage.local.set({ livePractice: practiceInput.checked }));
+startTimerTooInput.addEventListener("change", () => chrome.storage.local.set({ liveStartTimer: startTimerTooInput.checked }));
+
+async function getLiveTab() {
+  const tabs = await chrome.tabs.query({ url: ["https://shop.tiktok.com/*"] });
+  if (!tabs.length) return null;
+  return (
+    tabs.find((t) => t.active && /\/streamer\//.test(t.url || "")) ||
+    tabs.find((t) => /\/streamer\/live/.test(t.url || "")) ||
+    tabs.find((t) => t.active) ||
+    tabs[0]
+  );
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+async function uploadVideo(tabId, saved) {
+  const file = saved.file;
+  const total = Math.max(1, Math.ceil(file.size / CHUNK_BYTES));
+  const uploadId = saved.id + "|" + Date.now();
+  for (let i = 0; i < total; i++) {
+    setVideoStatus(`Enviando vídeo para a aba… ${Math.round((i / total) * 100)}%`);
+    const b64 = await blobToBase64(file.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+    const res = await chrome.tabs.sendMessage(tabId, {
+      type: "TLG_VIDEO_CHUNK",
+      id: uploadId,
+      index: i,
+      total,
+      name: file.name,
+      mime: file.type || "video/mp4",
+      b64,
+    });
+    if (!res || !res.ok) throw new Error((res && res.error) || "A aba não recebeu o vídeo.");
+  }
+}
+
+startLiveBtn.addEventListener("click", async () => {
+  startLiveBtn.disabled = true;
+  try {
+    const saved = await showSavedVideo();
+    if (!saved || !saved.file) return setVideoStatus("Escolha um vídeo primeiro.", true);
+
+    const tab = await getLiveTab();
+    if (!tab) return setVideoStatus("Abra o Console de LIVE do TikTok Shop nesta janela e tente de novo.", true);
+    await panelLog("live:start", { tab: tab.id, practice: practiceInput.checked });
+
+    let st;
+    try {
+      st = await chrome.tabs.sendMessage(tab.id, { type: "TLG_CAM_STATUS" });
+    } catch {
+      st = null;
+    }
+    if (!st || !st.ok) {
+      return setVideoStatus("A aba do TikTok não respondeu. Dê F5 nela (depois de recarregar a extensão) e tente de novo.", true);
+    }
+
+    if (!(st.hasVideo && st.name === saved.file.name)) {
+      await uploadVideo(tab.id, saved);
+    }
+
+    setVideoStatus(practiceInput.checked ? "Abrindo LIVE de Prática…" : "Iniciando a LIVE…");
+    const res = await chrome.tabs.sendMessage(tab.id, {
+      type: "TLG_START_LIVE",
+      title: liveTitleInput.value.trim(),
+      practice: practiceInput.checked,
+    });
+    await panelLog("live:result", res);
+
+    if (!res || !res.ok) {
+      return setVideoStatus("Não deu para iniciar: " + ((res && res.error) || "sem resposta da aba."), true);
+    }
+
+    const notes = [];
+    if (liveTitleInput.value.trim() && !res.titleDone) notes.push("o campo de título não apareceu, então o título não foi preenchido");
+    if (res.muted) notes.push("o vídeo está sem som (clique uma vez na página do TikTok e aperte COMEÇAR de novo)");
+    setVideoStatus(
+      (res.live ? "✅ LIVE no ar com o vídeo em loop." : "Comando enviado: confira a aba do TikTok.") +
+        (notes.length ? " Obs.: " + notes.join("; ") + "." : "")
+    );
+
+    if (res.live && startTimerTooInput.checked && !practiceInput.checked) {
+      const local = await chrome.storage.local.get(LOCAL_DEFAULTS);
+      if (!local.timerRunning) await startTimer();
+    }
+  } catch (e) {
+    setVideoStatus("Erro: " + (e && e.message ? e.message : e), true);
+    await panelLog("live:error", String(e && e.message ? e.message : e));
+  } finally {
+    startLiveBtn.disabled = false;
+  }
+});
 
 toggleBtn.addEventListener("click", async () => {
   const data = await chrome.storage.sync.get(SYNC_DEFAULTS);
@@ -451,6 +625,13 @@ async function load() {
   await refreshTimerFromStorage();
   const local = await chrome.storage.local.get(LOCAL_DEFAULTS);
   if (local.timerRunning) startLocalTick();
+
+  const prefs = await chrome.storage.local.get({ panelTab: "live", liveTitle: "", livePractice: false, liveStartTimer: true });
+  showTab(prefs.panelTab === "guard" ? "guard" : "live");
+  liveTitleInput.value = prefs.liveTitle || "";
+  practiceInput.checked = !!prefs.livePractice;
+  startTimerTooInput.checked = prefs.liveStartTimer !== false;
+  await showSavedVideo();
 
   await panelLog("panel:open", { version: chrome.runtime.getManifest().version });
   await refreshLogs();

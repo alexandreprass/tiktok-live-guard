@@ -1,6 +1,7 @@
 // TikTok Live Guard — Câmera virtual com vídeo em loop
-// Roda no "MAIN world" da página (antes do site carregar) para que, quando o
-// TikTok pedir a câmera/microfone (getUserMedia), ele receba o vídeo escolhido.
+// Roda no "MAIN world" da página (antes do site carregar). Quando o TikTok pede
+// a câmera/microfone escolhidos como "Live Guard – …", entrega o vídeo em loop.
+// O vídeo chega em pedaços vindos do painel da extensão (via content.js).
 (() => {
   "use strict";
   if (window.__tlgVideoCam) return;
@@ -12,12 +13,18 @@
   const FAKE_VIDEO_ID = "tlg-video-cam";
   const FAKE_AUDIO_ID = "tlg-video-mic";
   const FAKE_GROUP_ID = "tlg-video";
-  const PANEL_ID = "tlg-video-panel";
+  const VIDEO_LABEL = "Live Guard – Vídeo em loop";
+  const AUDIO_LABEL = "Live Guard – Áudio do vídeo";
 
-  const origGetUserMedia = md.getUserMedia.bind(md);
-  const origEnumerate = md.enumerateDevices.bind(md);
+  // Troca no protótipo (MediaDevices.prototype), não só em navigator.mediaDevices:
+  // a biblioteca de transmissão do TikTok pede a câmera de novo ao clicar em
+  // Iniciar e, se só a instância fosse trocada, ela pegaria a câmera real.
+  const P = window.MediaDevices && MediaDevices.prototype;
+  const nativeGUM = (P && P.getUserMedia) || md.getUserMedia;
+  const nativeEnum = (P && P.enumerateDevices) || md.enumerateDevices;
+  const origGetUserMedia = (c) => nativeGUM.call(md, c);
+  const origEnumerate = () => nativeEnum.call(md);
 
-  /** @type {{ video: HTMLVideoElement|null, videoTrack: MediaStreamTrack|null, audioTrack: MediaStreamTrack|null, audioCtx: AudioContext|null, url: string|null, name: string }} */
   const state = {
     video: null,
     videoTrack: null,
@@ -25,38 +32,69 @@
     audioCtx: null,
     url: null,
     name: "",
+    muted: false,
   };
+  let canvasTimer = null;
+  /** @type {{ id: string, total: number, parts: ArrayBuffer[], received: number, name: string, mime: string } | null} */
+  let upload = null;
+  /** @type {Blob|null} */
+  let storedBlob = null;
+  let storedName = "";
 
   const isArmed = () => !!(state.videoTrack && state.videoTrack.readyState === "live");
 
   function post(type, data) {
     window.postMessage({ __tlgFromCam: true, type, ...data }, "*");
   }
+  function status(extra) {
+    post("TLG_CAM_STATUS", {
+      armed: isArmed(),
+      name: state.name || storedName,
+      hasVideo: !!storedBlob,
+      muted: state.muted,
+      ...extra,
+    });
+  }
 
   // ---------- getUserMedia / enumerateDevices ----------
-  md.getUserMedia = async function (constraints) {
+  // Pedido sem deviceId ou com o deviceId falso → entrega o vídeo.
+  // Pedido de outro aparelho (câmera real) → câmera real.
+  function wantsFake(c, fakeId) {
+    if (!c) return false;
+    if (c === true) return true;
+    const d = c.deviceId;
+    if (d === undefined || d === null) return true;
+    const pick = (v) => (Array.isArray(v) ? v : [v]);
+    const ids = typeof d === "object" && !Array.isArray(d) ? pick(d.exact ?? d.ideal) : pick(d);
+    if (!ids.length || ids[0] === undefined) return true;
+    return ids.includes(fakeId);
+  }
+
+  const fakeGetUserMedia = async function (constraints) {
     if (!isArmed() || !constraints) return origGetUserMedia(constraints);
-    const wantVideo = !!constraints.video;
-    const wantAudio = !!constraints.audio;
-    if (!wantVideo && !wantAudio) return origGetUserMedia(constraints);
+    const fakeV = !!constraints.video && wantsFake(constraints.video, FAKE_VIDEO_ID);
+    const fakeA = !!constraints.audio && !!state.audioTrack && wantsFake(constraints.audio, FAKE_AUDIO_ID);
+    if (!fakeV && !fakeA) return origGetUserMedia(constraints);
 
     const tracks = [];
-    if (wantVideo) tracks.push(state.videoTrack.clone());
-    if (wantAudio) {
-      if (state.audioTrack) tracks.push(state.audioTrack.clone());
-      else {
-        // vídeo sem áudio: usa o microfone real só para a parte de áudio
-        try {
-          const mic = await origGetUserMedia({ audio: constraints.audio });
-          mic.getAudioTracks().forEach((t) => tracks.push(t));
-        } catch (_) {}
-      }
+    if (fakeV) tracks.push(state.videoTrack.clone());
+    if (fakeA) tracks.push(state.audioTrack.clone());
+    const realV = !!constraints.video && !fakeV;
+    const realA = !!constraints.audio && !fakeA;
+    if (realV || realA) {
+      try {
+        const real = await origGetUserMedia({
+          video: realV ? constraints.video : false,
+          audio: realA ? constraints.audio : false,
+        });
+        real.getTracks().forEach((t) => tracks.push(t));
+      } catch (_) {}
     }
-    post("TLG_CAM_USED", { video: wantVideo, audio: wantAudio });
+    post("TLG_CAM_USED", { video: fakeV, audio: fakeA });
     return new MediaStream(tracks);
   };
 
-  md.enumerateDevices = async function () {
+  const fakeEnumerate = async function () {
     const list = await origEnumerate();
     if (!isArmed()) return list;
     const fake = (deviceId, kind, label) => ({
@@ -68,14 +106,25 @@
         return { deviceId, kind, label, groupId: FAKE_GROUP_ID };
       },
     });
-    const extra = [fake(FAKE_VIDEO_ID, "videoinput", "Live Guard – Vídeo em loop")];
-    if (state.audioTrack) extra.push(fake(FAKE_AUDIO_ID, "audioinput", "Live Guard – Áudio do vídeo"));
+    const extra = [fake(FAKE_VIDEO_ID, "videoinput", VIDEO_LABEL)];
+    if (state.audioTrack) extra.push(fake(FAKE_AUDIO_ID, "audioinput", AUDIO_LABEL));
     return [...extra, ...list];
   };
 
+  for (const [name, fn] of [
+    ["getUserMedia", fakeGetUserMedia],
+    ["enumerateDevices", fakeEnumerate],
+  ]) {
+    if (P) {
+      Object.defineProperty(P, name, { value: fn, writable: true, configurable: true });
+      // remove eventual cópia na instância para tudo cair no protótipo
+      if (Object.prototype.hasOwnProperty.call(md, name)) delete md[name];
+    } else {
+      md[name] = fn;
+    }
+  }
+
   // ---------- captura da imagem ----------
-  // 1) tenta video.captureStream() — a faixa de vídeo às vezes chega alguns ms depois
-  // 2) se não vier, desenha o vídeo num <canvas> e captura o canvas
   async function captureVideoTrack(video) {
     if (typeof video.captureStream === "function") {
       try {
@@ -98,7 +147,6 @@
     return canvasTrack(video);
   }
 
-  let canvasTimer = null;
   function canvasTrack(video) {
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth || 1280;
@@ -120,7 +168,7 @@
     return canvas.captureStream(30).getVideoTracks()[0] || null;
   }
 
-  // ---------- carregar o vídeo ----------
+  // ---------- ligar / desligar ----------
   function disarm() {
     if (state.video) {
       state.video.pause();
@@ -133,17 +181,15 @@
       clearInterval(canvasTimer);
       canvasTimer = null;
     }
-    state.video = state.videoTrack = state.audioTrack = state.audioCtx = state.url = null;
-    state.name = "";
+    Object.assign(state, { video: null, videoTrack: null, audioTrack: null, audioCtx: null, url: null, name: "", muted: false });
     try {
       md.dispatchEvent(new Event("devicechange"));
     } catch (_) {}
-    post("TLG_CAM_STATUS", { armed: false });
   }
 
-  async function arm(file) {
+  async function arm(blob, name) {
     disarm();
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     const video = document.createElement("video");
     video.src = url;
     video.loop = true;
@@ -161,155 +207,91 @@
     });
     document.documentElement.appendChild(video);
 
-    await new Promise((resolve, reject) => {
-      video.onloadedmetadata = resolve;
-      video.onerror = () =>
-        reject(
-          new Error(
-            /\.mov$/i.test(file.name)
-              ? "Este .mov usa um codec que o Chrome não abre (HEVC/ProRes). Converta para MP4 H.264."
-              : "Formato de vídeo não suportado pelo Chrome (use MP4 H.264, MOV H.264 ou WebM)."
-          )
-        );
-    });
-
-    // Áudio: passa pelo WebAudio para ir só para a live, sem tocar no seu alto-falante
-    let audioTrack = null;
-    let audioCtx = null;
     try {
-      audioCtx = new AudioContext();
-      const src = audioCtx.createMediaElementSource(video);
-      const dest = audioCtx.createMediaStreamDestination();
-      src.connect(dest);
-      audioTrack = dest.stream.getAudioTracks()[0] || null;
-      if (audioCtx.state === "suspended") await audioCtx.resume();
-    } catch (_) {
-      audioTrack = null;
-    }
+      await new Promise((resolve, reject) => {
+        video.onloadedmetadata = resolve;
+        video.onerror = () =>
+          reject(
+            new Error(
+              /\.mov$/i.test(name)
+                ? "Este .mov usa um codec que o Chrome não abre (HEVC/ProRes). Converta para MP4 H.264."
+                : "Formato de vídeo não suportado pelo Chrome (use MP4 H.264, MOV H.264 ou WebM)."
+            )
+          );
+      });
 
-    await video.play();
-    const videoTrack = await captureVideoTrack(video);
-    if (!videoTrack) throw new Error("Não foi possível capturar o vídeo (o Chrome não entregou a imagem).");
-
-    // vídeo sem som vira áudio em silêncio (o microfone real não é usado)
-    Object.assign(state, {
-      video,
-      videoTrack,
-      audioTrack,
-      audioCtx,
-      url,
-      name: file.name,
-    });
-
-    // se o vídeo travar por algum motivo, volta a tocar
-    video.addEventListener("pause", () => {
-      if (state.video === video) video.play().catch(() => {});
-    });
-
-    try {
-      md.dispatchEvent(new Event("devicechange"));
-    } catch (_) {}
-    post("TLG_CAM_STATUS", { armed: true, name: file.name });
-  }
-
-  // ---------- painel na página ----------
-  function showPanel() {
-    let panel = document.getElementById(PANEL_ID);
-    if (panel) {
-      panel.style.display = "block";
-      refreshPanel();
-      return;
-    }
-    panel = document.createElement("div");
-    panel.id = PANEL_ID;
-    panel.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <strong style="font-size:14px">🎬 Live com Vídeo</strong>
-        <button data-act="close" style="all:unset;cursor:pointer;font-size:16px;padding:0 4px">✕</button>
-      </div>
-      <video data-el="preview" muted playsinline style="width:100%;border-radius:8px;background:#000;display:none;margin-bottom:8px"></video>
-      <div data-el="status" style="font-size:12px;opacity:.85;margin-bottom:10px">Nenhum vídeo carregado.</div>
-      <label style="display:block;text-align:center;background:#fe2c55;color:#fff;border-radius:8px;padding:8px;cursor:pointer;font-weight:600">
-        Escolher vídeo do PC
-        <input data-el="file" type="file" accept="video/mp4,video/webm,video/quicktime,.mov,.mp4,.webm,.m4v,video/*" style="display:none" />
-      </label>
-      <button data-act="remove" style="width:100%;margin-top:6px;padding:7px;border-radius:8px;border:1px solid #555;background:transparent;color:#fff;cursor:pointer;display:none">Remover vídeo (voltar à câmera real)</button>
-      <div style="font-size:11px;opacity:.7;margin-top:10px;line-height:1.4">
-        Depois de carregar, inicie a LIVE normalmente nesta página e escolha a câmera
-        <b>“Live Guard – Vídeo em loop”</b>. Se a câmera já estava ligada, desligue e ligue de novo (ou troque a câmera) para o vídeo entrar.
-        Recarregar a página remove o vídeo.
-      </div>`;
-    Object.assign(panel.style, {
-      position: "fixed",
-      right: "16px",
-      bottom: "16px",
-      width: "280px",
-      zIndex: "2147483647",
-      background: "#16181d",
-      color: "#fff",
-      font: "13px system-ui, sans-serif",
-      padding: "12px",
-      borderRadius: "12px",
-      boxShadow: "0 8px 30px rgba(0,0,0,.45)",
-    });
-    document.documentElement.appendChild(panel);
-
-    panel.querySelector('[data-act="close"]').onclick = () => (panel.style.display = "none");
-    panel.querySelector('[data-act="remove"]').onclick = () => {
-      disarm();
-      refreshPanel();
-    };
-    panel.querySelector('[data-el="file"]').onchange = async (e) => {
-      const file = e.target.files && e.target.files[0];
-      e.target.value = "";
-      if (!file) return;
-      setPanelStatus("Carregando " + file.name + "…");
+      // Áudio: passa pelo WebAudio para ir só para a live, sem tocar no alto-falante
+      let audioTrack = null;
+      let audioCtx = null;
       try {
-        await arm(file);
-      } catch (err) {
-        setPanelStatus("Erro: " + (err && err.message ? err.message : err));
-        post("TLG_CAM_STATUS", { armed: false, error: String(err && err.message ? err.message : err) });
-        return;
+        audioCtx = new AudioContext();
+        const src = audioCtx.createMediaElementSource(video);
+        const dest = audioCtx.createMediaStreamDestination();
+        src.connect(dest);
+        audioTrack = dest.stream.getAudioTracks()[0] || null;
+        if (audioCtx.state === "suspended") await audioCtx.resume().catch(() => {});
+      } catch (_) {
+        audioTrack = null;
       }
-      refreshPanel();
-    };
-    refreshPanel();
-  }
 
-  function setPanelStatus(text) {
-    const el = document.querySelector(`#${PANEL_ID} [data-el="status"]`);
-    if (el) el.textContent = text;
-  }
+      let muted = false;
+      try {
+        await video.play();
+      } catch (_) {
+        // Chrome bloqueou tocar com som (página sem clique ainda) → toca sem som
+        muted = true;
+        video.muted = true;
+        await video.play();
+      }
 
-  function refreshPanel() {
-    const panel = document.getElementById(PANEL_ID);
-    if (!panel) return;
-    const preview = panel.querySelector('[data-el="preview"]');
-    const removeBtn = panel.querySelector('[data-act="remove"]');
-    if (isArmed()) {
-      setPanelStatus("✅ Pronto: " + state.name + " (em loop" + (state.audioTrack ? ", com áudio" : ", sem áudio") + ")");
-      preview.srcObject = new MediaStream([state.videoTrack.clone()]);
-      preview.style.display = "block";
-      preview.play().catch(() => {});
-      removeBtn.style.display = "block";
-    } else {
-      setPanelStatus("Nenhum vídeo carregado.");
-      if (preview.srcObject) preview.srcObject.getTracks().forEach((t) => t.stop());
-      preview.srcObject = null;
-      preview.style.display = "none";
-      removeBtn.style.display = "none";
+      const videoTrack = await captureVideoTrack(video);
+      if (!videoTrack) throw new Error("Não foi possível capturar o vídeo (o Chrome não entregou a imagem).");
+
+      Object.assign(state, { video, videoTrack, audioTrack, audioCtx, url, name, muted });
+      video.addEventListener("pause", () => {
+        if (state.video === video) video.play().catch(() => {});
+      });
+      try {
+        md.dispatchEvent(new Event("devicechange"));
+      } catch (_) {}
+    } catch (err) {
+      video.remove();
+      URL.revokeObjectURL(url);
+      throw err;
     }
   }
 
   // ---------- comandos vindos do content.js ----------
-  window.addEventListener("message", (ev) => {
+  window.addEventListener("message", async (ev) => {
     if (ev.source !== window || !ev.data || ev.data.__tlgToCam !== true) return;
-    if (ev.data.type === "SHOW_PANEL") {
-      const open = () => showPanel();
-      if (document.body) open();
-      else document.addEventListener("DOMContentLoaded", open, { once: true });
-    } else if (ev.data.type === "GET_STATUS") {
-      post("TLG_CAM_STATUS", { armed: isArmed(), name: state.name });
+    const msg = ev.data;
+    try {
+      if (msg.type === "CHUNK") {
+        if (!upload || upload.id !== msg.id) {
+          upload = { id: msg.id, total: msg.total, parts: new Array(msg.total), received: 0, name: msg.name, mime: msg.mime };
+        }
+        if (!upload.parts[msg.index]) upload.received++;
+        upload.parts[msg.index] = msg.buf;
+        if (upload.received === upload.total) {
+          storedBlob = new Blob(upload.parts, { type: upload.mime || "video/mp4" });
+          storedName = upload.name;
+          upload = null;
+          status({ reply: msg.reqId, uploaded: true });
+        } else {
+          post("TLG_CAM_ACK", { reply: msg.reqId, index: msg.index });
+        }
+      } else if (msg.type === "ARM") {
+        if (!storedBlob) return status({ reply: msg.reqId, error: "Nenhum vídeo enviado para a página." });
+        if (!isArmed() || state.name !== storedName) await arm(storedBlob, storedName);
+        status({ reply: msg.reqId });
+      } else if (msg.type === "DISARM") {
+        disarm();
+        status({ reply: msg.reqId });
+      } else if (msg.type === "GET_STATUS") {
+        status({ reply: msg.reqId });
+      }
+    } catch (err) {
+      status({ reply: msg.reqId, error: String(err && err.message ? err.message : err) });
     }
   });
 })();

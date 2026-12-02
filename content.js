@@ -774,6 +774,224 @@
     }
   });
 
+  // ---------- Live com vídeo: conversa com video-cam.js (MAIN world) ----------
+  let camReqSeq = 0;
+  const camWaiting = new Map();
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window || !ev.data || ev.data.__tlgFromCam !== true) return;
+    const d = ev.data;
+    if (d.type === "TLG_CAM_USED") debugLog("cam:used", { video: d.video, audio: d.audio });
+    if (d.reply && camWaiting.has(d.reply)) {
+      const done = camWaiting.get(d.reply);
+      camWaiting.delete(d.reply);
+      done(d);
+    }
+  });
+
+  function camRequest(data, transfer, timeoutMs) {
+    const reqId = "r" + ++camReqSeq + "_" + Date.now();
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        camWaiting.delete(reqId);
+        reject(new Error("A câmera virtual não respondeu (dê F5 na aba do TikTok)."));
+      }, timeoutMs);
+      camWaiting.set(reqId, (d) => {
+        clearTimeout(t);
+        resolve(d);
+      });
+      window.postMessage({ __tlgToCam: true, reqId, ...data }, "*", transfer || []);
+    });
+  }
+
+  const visible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const textOf = (el) => (el && (el.innerText || el.textContent) ? (el.innerText || el.textContent).trim() : "");
+
+  function clickOnce(el) {
+    if (!el) return false;
+    const opts = { bubbles: true, cancelable: true, view: window };
+    el.dispatchEvent(new MouseEvent("mouseover", opts));
+    el.dispatchEvent(new MouseEvent("mouseenter", { ...opts, bubbles: false }));
+    el.dispatchEvent(new PointerEvent("pointerdown", opts));
+    el.dispatchEvent(new MouseEvent("mousedown", opts));
+    el.dispatchEvent(new PointerEvent("pointerup", opts));
+    el.dispatchEvent(new MouseEvent("mouseup", opts));
+    el.dispatchEvent(new MouseEvent("click", opts));
+    return true;
+  }
+
+  function setInputValue(input, value) {
+    const proto = input.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+    input.focus();
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.blur();
+  }
+
+  function getStartLiveButton() {
+    return [...document.querySelectorAll("button")].find(
+      (b) => visible(b) && /^iniciar live$/i.test(textOf(b))
+    );
+  }
+
+  function getAvModal() {
+    return [...document.querySelectorAll(".arco-modal")].find(
+      (m) => visible(m) && /fonte de v[ií]deo/i.test(textOf(m))
+    );
+  }
+
+  function findTitleInput(root) {
+    const inputs = [...root.querySelectorAll("input[type='text'], input:not([type]), textarea")].filter(visible);
+    return (
+      inputs.find((i) =>
+        /t[íi]tulo|title/i.test(
+          (i.placeholder || "") + " " + (i.getAttribute("aria-label") || "") + " " + textOf(i.closest(".arco-form-item, label, div"))
+        )
+      ) || null
+    );
+  }
+
+  async function chooseOption(select, matcher, label) {
+    const view = select.querySelector(".arco-select-view") || select;
+    clickOnce(view);
+    const opt = await waitFor(
+      () => [...document.querySelectorAll(".arco-select-option")].find((o) => visible(o) && matcher.test(textOf(o))),
+      5000
+    );
+    if (!opt) {
+      const seen = [...document.querySelectorAll(".arco-select-option")].filter(visible).map(textOf);
+      clickOnce(view); // fecha a lista
+      debugLog("live:option-missing", { label, seen });
+      return false;
+    }
+    clickOnce(opt);
+    await sleep(600);
+    debugLog("live:option-ok", { label, chosen: textOf(opt) });
+    return true;
+  }
+
+  async function startLiveFlow({ title, practice }) {
+    const step = (s, extra) => debugLog("live:" + s, extra);
+    if (isLiveRunning()) return { ok: false, error: "Já existe uma LIVE no ar." };
+
+    // 1) liga a câmera virtual com o vídeo enviado
+    step("arm");
+    const st = await camRequest({ type: "ARM" }, [], 30000);
+    if (st.error) return { ok: false, error: st.error };
+    if (!st.armed) return { ok: false, error: "A câmera virtual não ligou." };
+
+    // fecha o resumo de uma LIVE anterior ("Parabéns por concluir…"), se estiver aberto
+    const summary = [...document.querySelectorAll(".arco-modal")].find(
+      (m) => visible(m) && /parab[ée]ns|concluir outra live/i.test(textOf(m))
+    );
+    if (summary) {
+      clickOnce(summary.querySelector(".arco-modal-close-icon"));
+      await sleep(800);
+    }
+
+    // 2) abre "Configurações de áudio e vídeo" (Iniciar LIVE ou Prática)
+    let modal = getAvModal();
+    if (!modal) {
+      const startBtn = await waitFor(getStartLiveButton, 8000);
+      if (!startBtn) return { ok: false, error: "Botão “Iniciar LIVE” não encontrado. Abra o Console de LIVE." };
+      if (practice) {
+        const dd = startBtn.parentElement && startBtn.parentElement.querySelector(".m4b-dropdown");
+        clickOnce(dd && (dd.querySelector("button, [role=button], svg") || dd));
+        const item = await waitFor(
+          () => [...document.querySelectorAll("[role=menuitem], .arco-dropdown-menu-item")].find((m) => visible(m) && /pr[áa]tica/i.test(textOf(m))),
+          5000
+        );
+        if (!item) return { ok: false, error: "Opção “Prática” não encontrada." };
+        step("click-practice");
+        clickOnce(item);
+      } else {
+        step("click-start-live");
+        clickOnce(startBtn);
+      }
+      modal = await waitFor(getAvModal, 15000);
+    }
+    if (!modal) return { ok: false, error: "A janela de áudio e vídeo não abriu." };
+    await sleep(1200); // deixa a página listar as câmeras
+
+    // 3) título (se o TikTok mostrar o campo nessa janela)
+    let titleDone = !title;
+    if (title) {
+      const ti = findTitleInput(modal);
+      if (ti) {
+        setInputValue(ti, title);
+        titleDone = true;
+        step("title-ok");
+      }
+    }
+
+    // 4) fontes de vídeo e áudio
+    const selects = [...modal.querySelectorAll(".arco-select")].filter(visible);
+    if (!selects.length) return { ok: false, error: "Campos de fonte não encontrados." };
+    const okV = await chooseOption(selects[0], /live guard.*v[ií]deo/i, "video");
+    if (!okV) return { ok: false, error: "A câmera “Live Guard – Vídeo em loop” não apareceu na lista. Dê F5 na aba e tente de novo." };
+    if (selects[1]) await chooseOption(selects[1], /live guard.*[áa]udio/i, "audio");
+
+    // 5) clica Iniciar
+    const go = await waitFor(
+      () => [...modal.querySelectorAll("button.arco-btn-primary")].find((b) => visible(b) && !b.disabled && /iniciar|come[çc]ar|go live|start/i.test(textOf(b))),
+      10000
+    );
+    if (!go) return { ok: false, error: "O botão Iniciar não ficou disponível." };
+    step("click-iniciar");
+    clickOnce(go);
+
+    // 6) espera a LIVE subir (o TikTok pode levar ~30 s). Se aparecer outra
+    //    janela (ex.: título/confirmação), preenche e confirma.
+    //    O ícone de encerrar pisca por um instante ao clicar, então só conta
+    //    como "no ar" se continuar presente 3 s depois.
+    const deadline = Date.now() + 60000;
+    let liveSince = 0;
+    while (Date.now() < deadline) {
+      await sleep(700);
+      if (isLiveRunning()) {
+        if (!liveSince) liveSince = Date.now();
+        else if (Date.now() - liveSince >= 3000) break;
+        continue;
+      }
+      liveSince = 0;
+      const next = [...document.querySelectorAll(".arco-modal")].find(
+        (m) => visible(m) && m !== modal && !/finalizar|encerrar|end live|parab[ée]ns/i.test(textOf(m))
+      );
+      if (!next) continue;
+      if (title && !titleDone) {
+        const ti = findTitleInput(next);
+        if (ti) {
+          setInputValue(ti, title);
+          titleDone = true;
+          step("title-ok-2");
+          await sleep(400);
+        }
+      }
+      const btn = [...next.querySelectorAll("button.arco-btn-primary")].find(
+        (b) => visible(b) && !b.disabled && /iniciar|come[çc]ar|go live|start|confirmar/i.test(textOf(b))
+      );
+      if (btn) {
+        step("click-confirm", { text: textOf(btn) });
+        clickOnce(btn);
+        modal = next;
+      }
+    }
+
+    const live = isLiveRunning();
+    step("done", { live, titleDone, muted: st.muted });
+    return {
+      ok: true,
+      live,
+      titleDone,
+      muted: !!st.muted,
+    };
+  }
+
   // Comando do painel: ping / force hud
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !msg.type) return;
@@ -791,11 +1009,32 @@
       });
       return true;
     }
-    if (msg.type === "TLG_START_VIDEO_LIVE") {
-      // Abre o painel de vídeo na página (video-cam.js roda no MAIN world)
-      debugLog("msg:START_VIDEO_LIVE");
-      window.postMessage({ __tlgToCam: true, type: "SHOW_PANEL" }, "*");
-      sendResponse({ ok: true });
+    if (msg.type === "TLG_VIDEO_CHUNK") {
+      const bin = atob(msg.b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      camRequest(
+        { type: "CHUNK", id: msg.id, index: msg.index, total: msg.total, name: msg.name, mime: msg.mime, buf: bytes.buffer },
+        [bytes.buffer],
+        20000
+      ).then(
+        (r) => sendResponse({ ok: !r.error, error: r.error, uploaded: !!r.uploaded }),
+        (e) => sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
+      );
+      return true;
+    }
+    if (msg.type === "TLG_CAM_STATUS") {
+      camRequest({ type: "GET_STATUS" }, [], 3000).then(
+        (r) => sendResponse({ ok: true, ...r }),
+        () => sendResponse({ ok: false, error: "Página sem a câmera virtual (dê F5 na aba)." })
+      );
+      return true;
+    }
+    if (msg.type === "TLG_START_LIVE") {
+      debugLog("msg:START_LIVE", { practice: !!msg.practice, hasTitle: !!msg.title });
+      startLiveFlow(msg).then(sendResponse, (e) =>
+        sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
+      );
       return true;
     }
     if (msg.type === "TLG_FORCE_HUD") {

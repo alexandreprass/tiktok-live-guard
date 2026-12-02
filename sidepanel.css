@@ -338,3 +338,87 @@ footer .muted {
   white-space: pre;
   overflow: auto;
 }
+
+/* ---------- abas ---------- */
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: #1a1a20;
+  border: 1px solid #2a2a33;
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 12px;
+}
+
+.tab {
+  border: none;
+  border-radius: 9px;
+  padding: 9px 8px;
+  background: transparent;
+  color: #9a9aa5;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: #fff;
+}
+
+.tab.active {
+  background: linear-gradient(135deg, #fe2c55, #c41f44);
+  color: #fff;
+}
+
+.tab-panel {
+  display: none;
+}
+
+.tab-panel.active {
+  display: block;
+}
+
+/* ---------- live ---------- */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #cfcfd6;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: #fe2c55;
+  width: 15px;
+  height: 15px;
+}
+
+.field input[type="file"] {
+  padding: 6px;
+  font-size: 12px;
+}
+
+.btn-big {
+  margin-top: 6px;
+  padding: 14px 12px;
+  font-size: 16px;
+  letter-spacing: 0.5px;
+  background: linear-gradient(135deg, #fe2c55, #ff5a7a);
+  color: #fff;
+}
+
+.btn-big:hover:not(:disabled) {
+  background: linear-gradient(135deg, #ff3d64, #ff6d8a);
+}
+
+.badge.ok {
+  background: #12352c;
+  color: #3ee6b0;
+}
+
+.status.err {
+  color: #ff8aa0;
+}

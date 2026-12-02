@@ -47,18 +47,21 @@ Não precisa deixar um popup flutuante: o side panel fica fixo enquanto você us
 | `manifest.json` | MV3 + permissão `sidePanel` |
 | `video-cam.js` | Câmera virtual com o vídeo em loop (roda no contexto da página) |
 
-## Live com Vídeo (câmera virtual)
+## Live com Vídeo (aba 🎬 Live)
 
-Faz um vídeo do PC aparecer como uma câmera para a página do TikTok Shop, tocando em loop.
+Inicia a LIVE sozinha com um vídeo do PC tocando em loop como câmera.
 
-1. Abra a página do TikTok Shop de onde você inicia a LIVE (recarregue com F5 depois de atualizar a extensão)
-2. No painel da extensão, clique em **🎬 Abrir seletor de vídeo na aba**
-3. Na aba do TikTok aparece um painel no canto inferior direito → **Escolher vídeo do PC**
-4. Inicie a LIVE normalmente e selecione a câmera **“Live Guard – Vídeo em loop”**
-   (se a câmera já estava ligada, desligue e ligue de novo)
+1. Abra o **Console de LIVE** do TikTok Shop (recarregue com F5 depois de atualizar a extensão)
+2. No painel, aba **🎬 Live**: escolha o vídeo (fica salvo), digite o título e aperte **▶ COMEÇAR**
+3. A extensão envia o vídeo para a aba, clica em **Iniciar LIVE**, escolhe
+   **“Live Guard – Vídeo em loop”** e **“Live Guard – Áudio do vídeo”** e clica em **Iniciar**
+4. Se “Iniciar o timer junto” estiver marcado, o timer começa quando a LIVE subir
 
 Observações:
-- Use MP4 (H.264), MOV (H.264) ou WebM. MOV em HEVC/ProRes (comum em iPhone/Mac) precisa ser convertido para MP4. O áudio do vídeo vai para a live e não toca no seu alto-falante.
-- Recarregar a página remove o vídeo; é preciso escolher de novo.
-- Só funciona se a página do TikTok Shop permitir iniciar a LIVE pelo navegador com webcam.
-  Não funciona com o LIVE Studio (app de desktop).
+- Use **vídeo vertical (1080x1920)**: o TikTok transmite em pé e corta vídeo horizontal.
+- MP4 (H.264), MOV (H.264) ou WebM. MOV em HEVC/ProRes (iPhone/Mac) precisa ser convertido para MP4.
+- O áudio do vídeo vai para a live e não toca no seu alto-falante. Se o Chrome bloquear o som,
+  clique uma vez na página do TikTok e aperte COMEÇAR de novo.
+- **Modo Prática** usa a opção “Prática” do TikTok (ensaio que não fica público).
+- O título só é preenchido se o TikTok mostrar um campo de título no caminho de início.
+- A LIVE pode levar até ~30 s para aparecer como iniciada.
