@@ -47,7 +47,6 @@
     secError: "",
   };
 
-  let canvasTimer = null;
   let upload = null;
   let storedBlob = null;
   let storedName = "";
@@ -119,16 +118,12 @@
 
   // ---------- trilhas entregues ao TikTok ----------
   // O TikTok chama stop() nas trilhas da pré-visualização ao clicar em Iniciar.
-  // No Chrome, isso derruba a captura original do vídeo e a LIVE fica preta.
-  // Por isso cada trilha entregue tem um stop() que só desliga ela mesma.
+  // No Chrome, isso derrubava a captura original do vídeo e a LIVE ficava preta.
+  // Por isso o stop() das trilhas entregues não faz nada (não desliga nem a
+  // própria trilha, caso o TikTok a reaproveite na LIVE).
   function safeClone(base) {
     const t = base.clone();
-    Object.defineProperty(t, "stop", {
-      configurable: true,
-      value() {
-        this.enabled = false;
-      },
-    });
+    Object.defineProperty(t, "stop", { configurable: true, value() {} });
     return t;
   }
 
@@ -210,46 +205,55 @@
   }
 
   // ---------- captura da imagem ----------
-  async function captureVideoTrack(video) {
-    if (typeof video.captureStream === "function") {
-      try {
-        const stream = video.captureStream();
-        let track = stream.getVideoTracks()[0];
-        if (!track) {
-          track = await new Promise((resolve) => {
-            const t = setTimeout(() => resolve(null), 3000);
-            stream.addEventListener("addtrack", (e) => {
-              if (e.track && e.track.kind === "video") {
-                clearTimeout(t);
-                resolve(e.track);
-              }
-            });
-          });
-        }
-        if (track) return track;
-      } catch (_) {}
+  // O vídeo é desenhado num canvas 1080x1920 (o tamanho que o TikTok pede).
+  // Assim os quadros saem sempre em formato padrão (RGBA) — vídeos pesados
+  // decodificados pela placa de vídeo davam quadros que a transmissão do
+  // TikTok não conseguia codificar (LIVE preta) — e vídeo 4K fica mais leve.
+  const OUT_W = 1080;
+  const OUT_H = 1920;
+  let ticker = null;
+
+  // Relógio num Worker: o Chrome reduz setInterval para 1x/s em aba de fundo,
+  // mas mensagens de um Worker continuam chegando a ~30 fps.
+  function startTicker(fn) {
+    stopTicker();
+    try {
+      const src = "let t=setInterval(()=>postMessage(0),1000/30);onmessage=()=>{clearInterval(t);close()}";
+      const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+      const w = new Worker(url);
+      URL.revokeObjectURL(url);
+      w.onmessage = fn;
+      ticker = { stop: () => w.postMessage(0) };
+    } catch (_) {
+      const id = setInterval(fn, 1000 / 30);
+      ticker = { stop: () => clearInterval(id) };
     }
-    return canvasTrack(video);
+  }
+  function stopTicker() {
+    if (ticker) ticker.stop();
+    ticker = null;
   }
 
-  function canvasTrack(video) {
+  async function captureVideoTrack(video) {
     const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
-    const ctx = canvas.getContext("2d");
+    canvas.width = OUT_W;
+    canvas.height = OUT_H;
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx || typeof canvas.captureStream !== "function") return null;
+    ctx.fillStyle = "#000";
     const draw = () => {
-      if (video.readyState >= 2) {
-        if (canvas.width !== video.videoWidth && video.videoWidth) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-        }
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      }
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (video.readyState < 2 || !vw || !vh) return;
+      // "contain": mostra o vídeo inteiro; sobra preta se não for vertical
+      const scale = Math.min(OUT_W / vw, OUT_H / vh);
+      const dw = Math.round(vw * scale);
+      const dh = Math.round(vh * scale);
+      ctx.fillRect(0, 0, OUT_W, OUT_H);
+      ctx.drawImage(video, Math.round((OUT_W - dw) / 2), Math.round((OUT_H - dh) / 2), dw, dh);
     };
     draw();
-    if (canvasTimer) clearInterval(canvasTimer);
-    canvasTimer = setInterval(draw, 1000 / 30);
+    startTicker(draw);
     return canvas.captureStream(30).getVideoTracks()[0] || null;
   }
 
@@ -340,10 +344,7 @@
     }
     if (state.url) URL.revokeObjectURL(state.url);
     teardownAudio();
-    if (canvasTimer) {
-      clearInterval(canvasTimer);
-      canvasTimer = null;
-    }
+    stopTicker();
     Object.assign(state, { video: null, videoTrack: null, audioTrack: null, url: null, name: "", fileId: "", muted: false });
     try {
       md.dispatchEvent(new Event("devicechange"));

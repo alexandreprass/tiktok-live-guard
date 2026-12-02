@@ -891,6 +891,26 @@
     return true;
   }
 
+  function sampleLiveImage() {
+    const v = [...document.querySelectorAll("video")].find(
+      (el) => el.srcObject && visible(el) && el.style.left !== "-10000px"
+    );
+    if (!v || !v.videoWidth) return { avg: null, size: null };
+    try {
+      const c = document.createElement("canvas");
+      c.width = 27;
+      c.height = 48;
+      const x = c.getContext("2d");
+      x.drawImage(v, 0, 0, 27, 48);
+      const d = x.getImageData(0, 0, 27, 48).data;
+      let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+      return { avg: Math.round(s / (d.length / 4) / 3), size: [v.videoWidth, v.videoHeight] };
+    } catch (e) {
+      return { avg: null, error: String(e && e.message ? e.message : e) };
+    }
+  }
+
   async function startLiveFlow({ title, practice, audio }) {
     const step = (s, extra) => debugLog("live:" + s, extra);
     if (isLiveRunning()) return { ok: false, error: "Já existe uma LIVE no ar." };
@@ -1006,12 +1026,22 @@
     }
 
     const live = isLiveRunning();
+    // confere se a imagem da LIVE (player do console) está preta
+    let image = null;
+    if (live) {
+      for (let i = 0; i < 12 && !(image && image.avg > 8); i++) {
+        await sleep(1000);
+        image = sampleLiveImage();
+      }
+      step("image", image);
+    }
     step("done", { live, titleDone, muted: st.muted });
     return {
       ok: true,
       live,
       titleDone,
       muted: !!st.muted,
+      black: !!(image && image.avg !== null && image.avg <= 8),
     };
   }
 

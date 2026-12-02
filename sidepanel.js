@@ -501,6 +501,7 @@ startLiveBtn.addEventListener("click", async () => {
 
     const notes = [];
     if (liveTitleInput.value.trim() && !res.titleDone) notes.push("o campo de título não apareceu, então o título não foi preenchido");
+    if (res.black) notes.push("⚠ a imagem da LIVE parece preta — copie o log na aba Live Guard e mande no chat");
     if (res.muted) notes.push("o vídeo está sem som (clique uma vez na página do TikTok e aperte COMEÇAR de novo)");
     setVideoStatus(
       (res.live ? "✅ LIVE no ar com o vídeo em loop." : "Comando enviado: confira a aba do TikTok.") +
