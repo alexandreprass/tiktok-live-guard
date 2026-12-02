@@ -70,6 +70,12 @@ Observações:
 - O vídeo é enviado para a aba **só na primeira vez**: depois ele fica guardado na própria aba
   (mesmo após F5) e o COMEÇAR é imediato. Trocar de vídeo envia de novo uma vez.
 
+### 📌 Fixar produto automático (aba 🎬 Live)
+- Com a LIVE no ar, fixa o **produto nº N** da lista “Comprar agora” (padrão: 1).
+- A cada **X segundos** (padrão: 60) renova: **desfixa e fixa de novo**, ou clica em **“+60 s”**
+  (se o botão não aparecer, desfixa e fixa).
+- Funciona também em LIVE iniciada sem o COMEÇAR. Com duas cópias da extensão ligadas, só uma fixa.
+
 ### Áudio (aba 🎬 Live)
 - **Som do vídeo**: liga/desliga e volume (0–200%). Vale na hora, com a LIVE no ar.
 - **Fonte de áudio secundária**: qualquer entrada de áudio do PC (microfone Realtek,

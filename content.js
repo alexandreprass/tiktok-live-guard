@@ -1048,6 +1048,157 @@
     };
   }
 
+  // ---------- Fixação automática de produto ----------
+  // Com a LIVE no ar: fixa o produto nº N da lista "Comprar agora" e, a cada
+  // X segundos, desfixa e fixa de novo (ou clica em "+60 s" para renovar).
+  const AUTOPIN_DEFAULTS = { enabled: false, productIndex: 1, intervalSec: 60, method: "repin" };
+  let autoPin = { ...AUTOPIN_DEFAULTS };
+  const pinState = { lastPinAt: 0, busy: false, wasLive: false, loggedDom: false, lastWarn: "" };
+  const PIN_RE = /^(fixar|pin)$/i;
+  const UNPIN_RE = /^(desafixar|desfixar|remover fixa[çc][ãa]o|unpin)$/i;
+  const EXTEND_RE = /^\+\s*60\s*s?$/i;
+
+  chrome.storage.local.get({ autoPin: AUTOPIN_DEFAULTS }).then((d) => {
+    autoPin = { ...AUTOPIN_DEFAULTS, ...(d.autoPin || {}) };
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.autoPin) {
+      autoPin = { ...AUTOPIN_DEFAULTS, ...(changes.autoPin.newValue || {}) };
+      pinState.lastPinAt = 0;
+      debugLog("autopin:settings", autoPin);
+    }
+  });
+
+  // Duas cópias da extensão no mesmo Chrome: só uma cuida da fixação
+  function ownsAutoPin() {
+    const me = chrome.runtime.id;
+    const raw = document.documentElement.getAttribute("data-tlg-autopin") || "";
+    const [owner, ts] = raw.split("|");
+    if (owner && owner !== me && Date.now() - Number(ts) < 5000) return false;
+    document.documentElement.setAttribute("data-tlg-autopin", me + "|" + Date.now());
+    return true;
+  }
+
+  // Botões Fixar/Desafixar da lista de produtos, na ordem da lista
+  function productPinButtons() {
+    return [...document.querySelectorAll("button, [role='button']")].filter((b) => {
+      if (!visible(b)) return false;
+      const t = textOf(b);
+      return PIN_RE.test(t) || UNPIN_RE.test(t);
+    });
+  }
+
+  function findExtendButton() {
+    const hits = [...document.querySelectorAll("button, [role='button'], span, div")].filter(
+      (el) => visible(el) && EXTEND_RE.test(textOf(el))
+    );
+    // pega o elemento mais interno (o próprio botão, não o bloco em volta)
+    const inner = hits.filter((el) => !hits.some((o) => o !== el && el.contains(o)));
+    const pick = inner[0];
+    return (pick && (pick.closest("button, [role='button']") || pick)) || null;
+  }
+
+  function logPinDom() {
+    if (pinState.loggedDom) return;
+    pinState.loggedDom = true;
+    const btns = productPinButtons().map((b) => {
+      const r = b.getBoundingClientRect();
+      return textOf(b) + "@" + Math.round(r.x) + "," + Math.round(r.y);
+    });
+    const extend = findExtendButton();
+    const sixty = [...document.querySelectorAll("button, span")]
+      .filter((el) => visible(el) && /60/.test(textOf(el)) && textOf(el).length < 12)
+      .map((el) => el.tagName + ":" + textOf(el))
+      .slice(0, 8);
+    debugLog("autopin:dom", { pinButtons: btns, extend: extend ? textOf(extend) : null, sixty });
+  }
+
+  async function confirmIfAsked() {
+    await sleep(500);
+    const m = [...document.querySelectorAll(".arco-modal")].find(
+      (x) => visible(x) && /fixar|pin/i.test(textOf(x)) && !/finalizar live/i.test(textOf(x))
+    );
+    const ok = m && [...m.querySelectorAll("button.arco-btn-primary")].find((b) => visible(b) && !b.disabled);
+    if (ok) {
+      debugLog("autopin:confirm", { text: textOf(ok) });
+      clickOnce(ok);
+    }
+  }
+
+  async function checkAutoPin() {
+    if (!autoPin.enabled || pinState.busy) return;
+    const live = isLiveRunning();
+    if (!live) {
+      if (pinState.wasLive) debugLog("autopin:live-ended");
+      pinState.wasLive = false;
+      pinState.lastPinAt = 0;
+      return;
+    }
+    if (!ownsAutoPin()) return;
+    if (!pinState.wasLive) {
+      pinState.wasLive = true;
+      pinState.loggedDom = false;
+      debugLog("autopin:live-detected", autoPin);
+    }
+    logPinDom();
+
+    const idx = Math.max(1, Number(autoPin.productIndex) || 1);
+    const interval = Math.max(15, Number(autoPin.intervalSec) || 60) * 1000;
+    const btns = productPinButtons();
+    const btn = btns[idx - 1];
+    if (!btn) {
+      const warn = `produto ${idx} não encontrado (${btns.length} botões Fixar na lista)`;
+      if (pinState.lastWarn !== warn) debugLog("autopin:missing", warn);
+      pinState.lastWarn = warn;
+      return;
+    }
+    pinState.lastWarn = "";
+    const pinned = UNPIN_RE.test(textOf(btn));
+    const now = Date.now();
+
+    pinState.busy = true;
+    try {
+      if (!pinned) {
+        debugLog("autopin:pin", { product: idx });
+        clickOnce(btn);
+        await confirmIfAsked();
+        pinState.lastPinAt = Date.now();
+        return;
+      }
+      if (!pinState.lastPinAt) pinState.lastPinAt = now; // já estava fixado
+      if (now - pinState.lastPinAt < interval) return;
+
+      if (autoPin.method === "extend") {
+        const ext = findExtendButton();
+        if (ext) {
+          debugLog("autopin:extend", { product: idx });
+          clickOnce(ext);
+          pinState.lastPinAt = Date.now();
+          return;
+        }
+        debugLog("autopin:extend-missing", "botão +60 s não encontrado — desfixando e fixando de novo");
+      }
+      debugLog("autopin:repin", { product: idx });
+      clickOnce(btn); // Desafixar
+      await confirmIfAsked();
+      const again = await waitFor(() => {
+        const b = productPinButtons()[idx - 1];
+        return b && PIN_RE.test(textOf(b)) ? b : null;
+      }, 5000);
+      await sleep(800);
+      if (again) {
+        clickOnce(again);
+        await confirmIfAsked();
+      } else debugLog("autopin:repin-wait", "botão Fixar não voltou em 5 s");
+      pinState.lastPinAt = Date.now();
+    } catch (e) {
+      debugLog("autopin:error", String(e && e.message ? e.message : e));
+    } finally {
+      pinState.busy = false;
+    }
+  }
+  setInterval(checkAutoPin, 1000);
+
   // Comando do painel: ping / force hud
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !msg.type) return;

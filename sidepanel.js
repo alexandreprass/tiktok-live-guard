@@ -499,6 +499,40 @@ async function refreshAudioDevices() {
 }
 refreshAudioBtn.addEventListener("click", refreshAudioDevices);
 
+// ================= FIXAR PRODUTO =================
+const autoPinToggle = document.getElementById("autoPinToggle");
+const pinProductInput = document.getElementById("pinProduct");
+const pinIntervalInput = document.getElementById("pinInterval");
+const pinMethodSelect = document.getElementById("pinMethod");
+const AUTOPIN_DEFAULTS = { enabled: false, productIndex: 1, intervalSec: 60, method: "repin" };
+let autoPinSettings = { ...AUTOPIN_DEFAULTS };
+
+function paintAutoPin() {
+  applyToggleUI(autoPinToggle, !!autoPinSettings.enabled);
+  pinProductInput.value = autoPinSettings.productIndex;
+  pinIntervalInput.value = autoPinSettings.intervalSec;
+  pinMethodSelect.value = autoPinSettings.method;
+}
+async function saveAutoPin() {
+  autoPinSettings.productIndex = Math.min(50, Math.max(1, Math.round(Number(pinProductInput.value) || 1)));
+  autoPinSettings.intervalSec = Math.min(600, Math.max(15, Math.round(Number(pinIntervalInput.value) || 60)));
+  autoPinSettings.method = pinMethodSelect.value === "extend" ? "extend" : "repin";
+  paintAutoPin();
+  await chrome.storage.local.set({ autoPin: autoPinSettings });
+  await panelLog("autopin:saved", autoPinSettings);
+}
+autoPinToggle.addEventListener("click", () => {
+  autoPinSettings.enabled = !autoPinSettings.enabled;
+  saveAutoPin();
+});
+pinProductInput.addEventListener("change", saveAutoPin);
+pinIntervalInput.addEventListener("change", saveAutoPin);
+pinMethodSelect.addEventListener("change", saveAutoPin);
+chrome.storage.local.get({ autoPin: AUTOPIN_DEFAULTS }).then((d) => {
+  autoPinSettings = { ...AUTOPIN_DEFAULTS, ...(d.autoPin || {}) };
+  paintAutoPin();
+});
+
 // ---- medidores de sinal (atualizam enquanto o painel está aberto) ----
 const videoMeterEl = document.getElementById("videoMeter");
 const secMeterEl = document.getElementById("secMeter");

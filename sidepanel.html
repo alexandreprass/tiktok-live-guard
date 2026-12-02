@@ -53,6 +53,38 @@
         <p id="videoStatus" class="status" style="margin-top:10px">Escolha o vídeo, deixe o Console de LIVE aberto e aperte COMEÇAR.</p>
       </section>
 
+      <!-- FIXAR PRODUTO -->
+      <section class="card">
+        <div class="row">
+          <span class="label">📌 Fixar produto automático</span>
+          <button id="autoPinToggle" class="toggle off" type="button" aria-pressed="false">
+            <span class="knob"></span>
+            <span class="toggle-text">DESLIGADO</span>
+          </button>
+        </div>
+        <div class="pin-grid">
+          <label class="field">
+            <span>Produto nº</span>
+            <input id="pinProduct" type="number" min="1" max="50" step="1" value="1" />
+          </label>
+          <label class="field">
+            <span>A cada (seg.)</span>
+            <input id="pinInterval" type="number" min="15" max="600" step="5" value="60" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Como renovar</span>
+          <select id="pinMethod">
+            <option value="repin">Desfixar e fixar de novo</option>
+            <option value="extend">Clicar em “+60 s” (se não achar, desfixa e fixa)</option>
+          </select>
+        </label>
+        <p id="pinStatus" class="hint">
+          Com a LIVE no ar, fixa o produto escolhido (ordem da lista “Comprar agora”) e renova no intervalo.
+          Funciona também em LIVE iniciada sem o COMEÇAR.
+        </p>
+      </section>
+
       <!-- ÁUDIO -->
       <section class="card">
         <div class="row">
